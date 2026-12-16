@@ -1,0 +1,19 @@
+
+# Dependencies
+node_modules/
+
+# Environment files
+.env
+.env.*
+
+# Build files
+dist/
+dist-ssr/
+
+# Logs
+*.log
+
+# System files
+.DS_Store
+
+
