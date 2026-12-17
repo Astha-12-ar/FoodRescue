@@ -1,122 +1,126 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { BrowserRouter, Link, Navigate, Route, Routes } from "react-router-dom";
+import Navbar from "./components/Navbar";
+import ProtectedRoute from "./components/ProtectedRoute";
+import { AuthProvider } from "./context/AuthContext";
+import { getDashboardPath } from "./context/authHelpers";
+import { useAuth } from "./context/useAuth";
+import AdminDashboard from "./pages/AdminDashboard";
+import DonorDashboard from "./pages/DonorDashboard";
+import LoginPage from "./pages/LoginPage";
+import NgoDashboard from "./pages/NgoDashboard";
+import RegisterPage from "./pages/RegisterPage";
+import VolunteerDashboard from "./pages/VolunteerDashboard";
 
-function App() {
-  const [count, setCount] = useState(0)
+function HomePage() {
+  const { user, loading } = useAuth();
+
+  if (loading) {
+    return (
+      <main className="container page-section">
+        <p className="loading-state" role="status">
+          Loading FoodRescue...
+        </p>
+      </main>
+    );
+  }
+
+  if (user) {
+    return <Navigate to={getDashboardPath(user.role)} replace />;
+  }
 
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
+    <main className="container page-section">
+      <section className="hero-card">
+        <h1>Rescue surplus food, nourish communities.</h1>
+        <p className="hero-subtitle">
+          FoodRescue connects food donors, verified NGOs, and local volunteers so
+          fresh surplus food reaches people who need it before it goes to waste.
+        </p>
+        <div className="button-group">
+          <Link to="/register" className="btn btn-primary">
+            Get Started
+          </Link>
+          <Link to="/login" className="btn btn-outline">
+            Log in
+          </Link>
         </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.jsx</code> and save to test <code>HMR</code>
+      </section>
+
+      <section className="role-grid" aria-label="How FoodRescue works">
+        <article className="card">
+          <h2>Donors</h2>
+          <p className="muted-text">
+            Post surplus meals or groceries with pickup location and expiry time, and
+            edit or cancel available listings anytime.
           </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
+        </article>
+        <article className="card">
+          <h2>NGOs</h2>
+          <p className="muted-text">
+            Once approved by an admin, browse unexpired donations, reserve food, and
+            confirm delivery receipt.
+          </p>
+        </article>
+        <article className="card">
+          <h2>Volunteers</h2>
+          <p className="muted-text">
+            Accept assigned pickups, collect food from donors, and mark deliveries
+            complete.
+          </p>
+        </article>
       </section>
-
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+    </main>
+  );
 }
 
-export default App
+export default function App() {
+  return (
+    <BrowserRouter>
+      <AuthProvider>
+        <div className="app-shell">
+          <Navbar />
+          <Routes>
+            <Route path="/" element={<HomePage />} />
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/register" element={<RegisterPage />} />
+
+            <Route
+              path="/donor"
+              element={
+                <ProtectedRoute allowedRoles={["donor"]}>
+                  <DonorDashboard />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/ngo"
+              element={
+                <ProtectedRoute allowedRoles={["ngo"]}>
+                  <NgoDashboard />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/admin"
+              element={
+                <ProtectedRoute allowedRoles={["admin"]}>
+                  <AdminDashboard />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/volunteer"
+              element={
+                <ProtectedRoute allowedRoles={["volunteer"]}>
+                  <VolunteerDashboard />
+                </ProtectedRoute>
+              }
+            />
+
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </div>
+      </AuthProvider>
+    </BrowserRouter>
+  );
+}

@@ -1,0 +1,386 @@
+import { useCallback, useEffect, useState } from "react";
+import { adminApi } from "../api/api";
+import AlertMessage from "../components/AlertMessage";
+import StatusBadge from "../components/StatusBadge";
+import { formatDateTime } from "../utils/dateFormat";
+
+const REJECTABLE_STATUSES = ["Pending", "Assigned", "Accepted"];
+
+export default function AdminDashboard() {
+  const [activeTab, setActiveTab] = useState("pickups");
+  const [ngos, setNgos] = useState([]);
+  const [volunteers, setVolunteers] = useState([]);
+  const [pickups, setPickups] = useState([]);
+  const [donations, setDonations] = useState([]);
+  const [selectedVolunteers, setSelectedVolunteers] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const [busyId, setBusyId] = useState(null);
+
+  const loadData = useCallback(async () => {
+    setError("");
+    setLoading(true);
+    try {
+      const [ngoData, volunteerData, pickupData, donationData] = await Promise.all([
+        adminApi.getNgos(),
+        adminApi.getVolunteers(),
+        adminApi.getPickups(),
+        adminApi.getDonations()
+      ]);
+      setNgos(ngoData.ngos || []);
+      setVolunteers(volunteerData.volunteers || []);
+      setPickups(pickupData.pickups || []);
+      setDonations(donationData.donations || []);
+    } catch (err) {
+      setError(err.message || "Failed to load admin data");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      adminApi.getNgos(),
+      adminApi.getVolunteers(),
+      adminApi.getPickups(),
+      adminApi.getDonations()
+    ])
+      .then(([ngoData, volunteerData, pickupData, donationData]) => {
+        if (!active) return;
+        setNgos(ngoData.ngos || []);
+        setVolunteers(volunteerData.volunteers || []);
+        setPickups(pickupData.pickups || []);
+        setDonations(donationData.donations || []);
+        setError("");
+      })
+      .catch((err) => {
+        if (active) setError(err.message || "Failed to load admin data");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleApproveNgo(id) {
+    setError("");
+    setSuccess("");
+    setBusyId(id);
+    try {
+      await adminApi.approveNgo(id);
+      setSuccess("NGO approved.");
+      await loadData();
+    } catch (err) {
+      setError(err.message || "Could not approve NGO");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleAssignVolunteer(pickupId) {
+    const volunteerId = selectedVolunteers[pickupId];
+    if (!volunteerId) {
+      setError("Please select a volunteer first.");
+      return;
+    }
+
+    setError("");
+    setSuccess("");
+    setBusyId(pickupId);
+    try {
+      await adminApi.assignVolunteer(pickupId, volunteerId);
+      setSuccess("Volunteer assigned to pickup.");
+      await loadData();
+    } catch (err) {
+      setError(err.message || "Could not assign volunteer");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleRejectPickup(pickupId) {
+    setError("");
+    setSuccess("");
+    setBusyId(pickupId);
+    try {
+      await adminApi.rejectPickup(pickupId);
+      setSuccess("Pickup request rejected.");
+      await loadData();
+    } catch (err) {
+      setError(err.message || "Could not reject pickup");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  const pendingNgoCount = ngos.filter((ngo) => !ngo.isApproved).length;
+  const pendingPickupCount = pickups.filter((p) => p.status === "Pending").length;
+
+  return (
+    <main className="container page-section">
+      <div className="page-header">
+        <div>
+          <h1>Admin Dashboard</h1>
+          <p className="muted-text">
+            Approve NGOs, assign volunteers, and oversee food redistribution.
+          </p>
+        </div>
+        <button
+          type="button"
+          className="btn btn-outline btn-sm"
+          onClick={loadData}
+          disabled={loading}
+        >
+          Refresh
+        </button>
+      </div>
+
+      <AlertMessage type="error" message={error} onDismiss={() => setError("")} />
+      <AlertMessage
+        type="success"
+        message={success}
+        onDismiss={() => setSuccess("")}
+      />
+
+      <div className="tab-bar" role="tablist" aria-label="Admin sections">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "pickups"}
+          className={`tab-btn ${activeTab === "pickups" ? "active" : ""}`}
+          onClick={() => setActiveTab("pickups")}
+        >
+          Pickup Requests ({pendingPickupCount} pending)
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "ngos"}
+          className={`tab-btn ${activeTab === "ngos" ? "active" : ""}`}
+          onClick={() => setActiveTab("ngos")}
+        >
+          NGO Approvals ({pendingNgoCount} pending)
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "donations"}
+          className={`tab-btn ${activeTab === "donations" ? "active" : ""}`}
+          onClick={() => setActiveTab("donations")}
+        >
+          All Donations ({donations.length})
+        </button>
+      </div>
+
+      {loading ? (
+        <section className="card">
+          <p className="loading-state" role="status">
+            Loading admin overview...
+          </p>
+        </section>
+      ) : activeTab === "pickups" ? (
+        <section className="card" aria-labelledby="admin-pickups-heading">
+          <h2 id="admin-pickups-heading">Pickup Requests</h2>
+          {pickups.length === 0 ? (
+            <div className="empty-state">
+              <p>No pickup requests yet.</p>
+            </div>
+          ) : (
+            <div className="item-list">
+              {pickups.map((pickup) => {
+                const canAssign = pickup.status === "Pending";
+                const canReject = REJECTABLE_STATUSES.includes(pickup.status);
+                return (
+                  <article key={pickup._id} className="item-card">
+                    <div className="item-header">
+                      <h3>{pickup.food?.foodName || "Food item"}</h3>
+                      <StatusBadge status={pickup.status} />
+                    </div>
+                    <dl className="item-details">
+                      <div>
+                        <dt>Quantity</dt>
+                        <dd>
+                          {pickup.food?.quantity} {pickup.food?.unit}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>Donor</dt>
+                        <dd>
+                          {pickup.donor?.name || "—"} — {pickup.food?.address || "—"}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>NGO</dt>
+                        <dd>
+                          {pickup.ngo?.name || "—"}
+                          {pickup.ngo?.address ? ` (${pickup.ngo.address})` : ""}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>Volunteer</dt>
+                        <dd>{pickup.volunteer?.name || "Unassigned"}</dd>
+                      </div>
+                      <div>
+                        <dt>Food expires</dt>
+                        <dd>{formatDateTime(pickup.food?.expiresAt)}</dd>
+                      </div>
+                    </dl>
+
+                    {(canAssign || canReject) && (
+                      <div className="admin-actions">
+                        {canAssign && (
+                          <div className="assign-row">
+                            <label
+                              htmlFor={`vol-${pickup._id}`}
+                              className="visually-hidden"
+                            >
+                              Select volunteer for {pickup.food?.foodName}
+                            </label>
+                            <select
+                              id={`vol-${pickup._id}`}
+                              value={selectedVolunteers[pickup._id] || ""}
+                              onChange={(e) =>
+                                setSelectedVolunteers((prev) => ({
+                                  ...prev,
+                                  [pickup._id]: e.target.value
+                                }))
+                              }
+                            >
+                              <option value="">Select volunteer...</option>
+                              {volunteers.map((vol) => (
+                                <option key={vol.id} value={vol.id}>
+                                  {vol.name} ({vol.email})
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              onClick={() => handleAssignVolunteer(pickup._id)}
+                              disabled={
+                                busyId === pickup._id || volunteers.length === 0
+                              }
+                            >
+                              {busyId === pickup._id
+                                ? "Assigning..."
+                                : "Assign Volunteer"}
+                            </button>
+                          </div>
+                        )}
+                        {canReject && (
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            onClick={() => handleRejectPickup(pickup._id)}
+                            disabled={busyId === pickup._id}
+                          >
+                            {busyId === pickup._id ? "Rejecting..." : "Reject"}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      ) : activeTab === "ngos" ? (
+        <section className="card" aria-labelledby="admin-ngos-heading">
+          <h2 id="admin-ngos-heading">Registered NGOs</h2>
+          {ngos.length === 0 ? (
+            <div className="empty-state">
+              <p>No NGO accounts registered yet.</p>
+            </div>
+          ) : (
+            <div className="item-list">
+              {ngos.map((ngo) => (
+                <article key={ngo.id} className="item-card">
+                  <div className="item-header">
+                    <h3>{ngo.name}</h3>
+                    <span
+                      className={`badge ${
+                        ngo.isApproved ? "badge-success" : "badge-warning"
+                      }`}
+                    >
+                      {ngo.isApproved ? "Approved" : "Pending Approval"}
+                    </span>
+                  </div>
+                  <dl className="item-details">
+                    <div>
+                      <dt>Email</dt>
+                      <dd>{ngo.email}</dd>
+                    </div>
+                    <div>
+                      <dt>Phone</dt>
+                      <dd>{ngo.phone || "—"}</dd>
+                    </div>
+                    <div>
+                      <dt>Address</dt>
+                      <dd>{ngo.address || "—"}</dd>
+                    </div>
+                  </dl>
+                  {!ngo.isApproved && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => handleApproveNgo(ngo.id)}
+                      disabled={busyId === ngo.id}
+                    >
+                      {busyId === ngo.id ? "Approving..." : "Approve NGO"}
+                    </button>
+                  )}
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+      ) : (
+        <section className="card" aria-labelledby="admin-donations-heading">
+          <h2 id="admin-donations-heading">All Food Donations</h2>
+          {donations.length === 0 ? (
+            <div className="empty-state">
+              <p>No food donations recorded yet.</p>
+            </div>
+          ) : (
+            <div className="item-list">
+              {donations.map((donation) => (
+                <article key={donation._id} className="item-card">
+                  <div className="item-header">
+                    <h3>{donation.foodName}</h3>
+                    <StatusBadge status={donation.status} />
+                  </div>
+                  <dl className="item-details">
+                    <div>
+                      <dt>Quantity</dt>
+                      <dd>
+                        {donation.quantity} {donation.unit}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Donor</dt>
+                      <dd>{donation.donor?.name || "—"}</dd>
+                    </div>
+                    <div>
+                      <dt>Address</dt>
+                      <dd>{donation.address}</dd>
+                    </div>
+                    <div>
+                      <dt>Expires</dt>
+                      <dd>{formatDateTime(donation.expiresAt)}</dd>
+                    </div>
+                  </dl>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+    </main>
+  );
+}

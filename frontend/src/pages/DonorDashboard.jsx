@@ -1,0 +1,353 @@
+import { useCallback, useEffect, useState } from "react";
+import { donationApi } from "../api/api";
+import AlertMessage from "../components/AlertMessage";
+import StatusBadge from "../components/StatusBadge";
+import { useAuth } from "../context/useAuth";
+import { formatDateTime, toDateTimeLocalValue } from "../utils/dateFormat";
+
+const INITIAL_FORM = {
+  foodName: "",
+  quantity: "",
+  unit: "meals",
+  address: "",
+  expiresAt: toDateTimeLocalValue()
+};
+
+export default function DonorDashboard() {
+  const { user } = useAuth();
+  const [donations, setDonations] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const [form, setForm] = useState(() => ({
+    ...INITIAL_FORM,
+    address: user?.address || ""
+  }));
+  const [editingId, setEditingId] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [busyId, setBusyId] = useState(null);
+
+  const loadDonations = useCallback(async () => {
+    try {
+      const data = await donationApi.getMine();
+      setDonations(data.donations || []);
+      setError("");
+    } catch (err) {
+      setError(err.message || "Failed to load your donations");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    donationApi
+      .getMine()
+      .then((data) => {
+        if (!active) return;
+        setDonations(data.donations || []);
+        setError("");
+      })
+      .catch((err) => {
+        if (active) setError(err.message || "Failed to load your donations");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  function resetForm() {
+    setEditingId(null);
+    setForm({
+      foodName: "",
+      quantity: "",
+      unit: "meals",
+      address: user?.address || "",
+      expiresAt: toDateTimeLocalValue()
+    });
+  }
+
+  function startEdit(donation) {
+    setEditingId(donation._id);
+    setError("");
+    setSuccess("");
+    setForm({
+      foodName: donation.foodName,
+      quantity: String(donation.quantity),
+      unit: donation.unit,
+      address: donation.address,
+      expiresAt: toDateTimeLocalValue(donation.expiresAt)
+    });
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    setError("");
+    setSuccess("");
+
+    const qty = Number(form.quantity);
+    if (!Number.isFinite(qty) || qty <= 0) {
+      setError("Quantity must be greater than 0.");
+      return;
+    }
+
+    const expiresDate = new Date(form.expiresAt);
+    if (Number.isNaN(expiresDate.getTime()) || expiresDate <= new Date()) {
+      setError("Expiry date and time must be in the future.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const payload = {
+        foodName: form.foodName.trim(),
+        quantity: qty,
+        unit: form.unit.trim(),
+        address: form.address.trim(),
+        expiresAt: expiresDate.toISOString()
+      };
+
+      if (editingId) {
+        await donationApi.update(editingId, payload);
+        setSuccess("Food donation updated.");
+      } else {
+        await donationApi.create(payload);
+        setSuccess("Food donation posted.");
+      }
+      resetForm();
+      await loadDonations();
+    } catch (err) {
+      setError(err.message || "Could not save donation");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleCancel(id) {
+    setError("");
+    setSuccess("");
+    setBusyId(id);
+    try {
+      await donationApi.cancel(id);
+      if (editingId === id) {
+        resetForm();
+      }
+      setSuccess("Donation cancelled.");
+      await loadDonations();
+    } catch (err) {
+      setError(err.message || "Could not cancel donation");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <main className="container page-section">
+      <div className="page-header">
+        <div>
+          <h1>Donor Dashboard</h1>
+          <p className="muted-text">
+            Post surplus food and manage your available listings.
+          </p>
+        </div>
+        <button
+          type="button"
+          className="btn btn-outline btn-sm"
+          onClick={loadDonations}
+          disabled={loading}
+        >
+          Refresh
+        </button>
+      </div>
+
+      <AlertMessage type="error" message={error} onDismiss={() => setError("")} />
+      <AlertMessage
+        type="success"
+        message={success}
+        onDismiss={() => setSuccess("")}
+      />
+
+      <div className="dashboard-layout">
+        <section className="card" aria-labelledby="donation-form-heading">
+          <h2 id="donation-form-heading">
+            {editingId ? "Edit Food Donation" : "Add Surplus Food"}
+          </h2>
+
+          <form onSubmit={handleSubmit} className="form-stack">
+            <div className="field">
+              <label htmlFor="food-name">Food name</label>
+              <input
+                id="food-name"
+                name="foodName"
+                type="text"
+                required
+                placeholder="e.g., Cooked rice & vegetable curry"
+                value={form.foodName}
+                onChange={(e) =>
+                  setForm((prev) => ({ ...prev, foodName: e.target.value }))
+                }
+              />
+            </div>
+
+            <div className="field-row">
+              <div className="field">
+                <label htmlFor="food-quantity">Quantity</label>
+                <input
+                  id="food-quantity"
+                  name="quantity"
+                  type="number"
+                  step="any"
+                  min="0.01"
+                  required
+                  value={form.quantity}
+                  onChange={(e) =>
+                    setForm((prev) => ({ ...prev, quantity: e.target.value }))
+                  }
+                />
+              </div>
+
+              <div className="field">
+                <label htmlFor="food-unit">Unit</label>
+                <input
+                  id="food-unit"
+                  name="unit"
+                  type="text"
+                  required
+                  placeholder="meals, kg, boxes"
+                  value={form.unit}
+                  onChange={(e) =>
+                    setForm((prev) => ({ ...prev, unit: e.target.value }))
+                  }
+                />
+              </div>
+            </div>
+
+            <div className="field">
+              <label htmlFor="food-address">Pickup address</label>
+              <textarea
+                id="food-address"
+                name="address"
+                rows={2}
+                required
+                value={form.address}
+                onChange={(e) =>
+                  setForm((prev) => ({ ...prev, address: e.target.value }))
+                }
+              />
+            </div>
+
+            <div className="field">
+              <label htmlFor="food-expires">Best before / Expires at</label>
+              <input
+                id="food-expires"
+                name="expiresAt"
+                type="datetime-local"
+                required
+                value={form.expiresAt}
+                onChange={(e) =>
+                  setForm((prev) => ({ ...prev, expiresAt: e.target.value }))
+                }
+              />
+            </div>
+
+            <div className="button-group">
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={submitting}
+              >
+                {submitting
+                  ? "Saving..."
+                  : editingId
+                  ? "Save Changes"
+                  : "Post Donation"}
+              </button>
+              {editingId && (
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  onClick={resetForm}
+                  disabled={submitting}
+                >
+                  Cancel Edit
+                </button>
+              )}
+            </div>
+          </form>
+        </section>
+
+        <section className="card" aria-labelledby="my-donations-heading">
+          <h2 id="my-donations-heading">My Food Donations</h2>
+
+          {loading ? (
+            <p className="loading-state" role="status">
+              Loading your donations...
+            </p>
+          ) : donations.length === 0 ? (
+            <div className="empty-state">
+              <p>You haven&apos;t posted any food donations yet.</p>
+              <p className="muted-text">
+                Use the form to share surplus food with approved NGOs.
+              </p>
+            </div>
+          ) : (
+            <div className="item-list">
+              {donations.map((donation) => {
+                const isExpired = new Date(donation.expiresAt) <= new Date();
+                const canModify = donation.status === "Available" && !isExpired;
+                return (
+                  <article key={donation._id} className="item-card">
+                    <div className="item-header">
+                      <h3>{donation.foodName}</h3>
+                      <StatusBadge status={donation.status} />
+                    </div>
+                    <dl className="item-details">
+                      <div>
+                        <dt>Quantity</dt>
+                        <dd>
+                          {donation.quantity} {donation.unit}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>Address</dt>
+                        <dd>{donation.address}</dd>
+                      </div>
+                      <div>
+                        <dt>Expires</dt>
+                        <dd>{formatDateTime(donation.expiresAt)}</dd>
+                      </div>
+                    </dl>
+                    {canModify && (
+                      <div className="button-group">
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => startEdit(donation)}
+                          disabled={busyId === donation._id}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          onClick={() => handleCancel(donation._id)}
+                          disabled={busyId === donation._id}
+                        >
+                          {busyId === donation._id ? "Cancelling..." : "Cancel"}
+                        </button>
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </div>
+    </main>
+  );
+}

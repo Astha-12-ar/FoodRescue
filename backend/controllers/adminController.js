@@ -1,0 +1,154 @@
+const User = require("../models/User");
+const FoodDonation = require("../models/FoodDonation");
+const Pickup = require("../models/Pickup");
+const {
+  isValidObjectId,
+  isExpiredDate,
+  canTransitionPickup,
+  syncExpiredDonations,
+  formatUserResponse
+} = require("../utils/statusHelpers");
+
+exports.getNgos = async (req, res) => {
+  const ngos = await User.find({ role: "ngo" })
+    .select("-passwordHash")
+    .sort({ isApproved: 1, createdAt: -1 });
+
+  res.json({ ngos: ngos.map(formatUserResponse) });
+};
+
+exports.approveNgo = async (req, res) => {
+  const { id } = req.params;
+  if (!isValidObjectId(id)) {
+    return res.status(400).json({ message: "Invalid NGO ID" });
+  }
+
+  const ngo = await User.findById(id).select("-passwordHash");
+  if (!ngo || ngo.role !== "ngo") {
+    return res.status(404).json({ message: "NGO account not found" });
+  }
+
+  ngo.isApproved = true;
+  await ngo.save();
+
+  res.json({
+    message: "NGO approved successfully",
+    ngo: formatUserResponse(ngo)
+  });
+};
+
+exports.getVolunteers = async (req, res) => {
+  const volunteers = await User.find({ role: "volunteer" })
+    .select("-passwordHash")
+    .sort({ name: 1 });
+
+  res.json({ volunteers: volunteers.map(formatUserResponse) });
+};
+
+exports.getAllDonations = async (req, res) => {
+  await syncExpiredDonations();
+  const donations = await FoodDonation.find()
+    .populate("donor", "name email phone address")
+    .sort({ createdAt: -1 });
+
+  res.json({ donations });
+};
+
+exports.getAllPickups = async (req, res) => {
+  const pickups = await Pickup.find()
+    .populate("food")
+    .populate("donor", "name phone address")
+    .populate("ngo", "name email phone address isApproved")
+    .populate("volunteer", "name email phone")
+    .sort({ createdAt: -1 });
+
+  res.json({ pickups });
+};
+
+exports.assignVolunteer = async (req, res) => {
+  const { id } = req.params;
+  const { volunteerId } = req.body || {};
+
+  if (!isValidObjectId(id)) {
+    return res.status(400).json({ message: "Invalid pickup ID" });
+  }
+  if (!isValidObjectId(volunteerId)) {
+    return res.status(400).json({ message: "Valid volunteerId is required" });
+  }
+
+  const pickup = await Pickup.findById(id);
+  if (!pickup) {
+    return res.status(404).json({ message: "Pickup request not found" });
+  }
+
+  if (!canTransitionPickup(pickup.status, "Assigned")) {
+    return res.status(400).json({
+      message: "Volunteer can only be assigned when pickup is Pending"
+    });
+  }
+
+  const food = await FoodDonation.findById(pickup.food);
+  if (!food) {
+    return res.status(404).json({ message: "Associated food donation not found" });
+  }
+
+  if (isExpiredDate(food.expiresAt)) {
+    food.status = "Expired";
+    await food.save();
+    return res.status(400).json({
+      message: "Cannot assign volunteer because the food has expired"
+    });
+  }
+
+  const volunteer = await User.findById(volunteerId).select("-passwordHash");
+  if (!volunteer || volunteer.role !== "volunteer") {
+    return res.status(400).json({ message: "Selected user is not a valid volunteer" });
+  }
+
+  pickup.volunteer = volunteer._id;
+  pickup.status = "Assigned";
+  await pickup.save();
+
+  const updated = await Pickup.findById(pickup._id)
+    .populate("food")
+    .populate("donor", "name phone address")
+    .populate("ngo", "name email phone address isApproved")
+    .populate("volunteer", "name email phone");
+
+  res.json({ message: "Volunteer assigned", pickup: updated });
+};
+
+exports.rejectPickup = async (req, res) => {
+  const { id } = req.params;
+  if (!isValidObjectId(id)) {
+    return res.status(400).json({ message: "Invalid pickup ID" });
+  }
+
+  const pickup = await Pickup.findById(id);
+  if (!pickup) {
+    return res.status(404).json({ message: "Pickup request not found" });
+  }
+
+  if (!canTransitionPickup(pickup.status, "Rejected")) {
+    return res.status(400).json({
+      message: "Pickup request cannot be rejected at its current stage"
+    });
+  }
+
+  pickup.status = "Rejected";
+  await pickup.save();
+
+  const food = await FoodDonation.findById(pickup.food);
+  if (food && food.status === "Reserved") {
+    food.status = isExpiredDate(food.expiresAt) ? "Expired" : "Available";
+    await food.save();
+  }
+
+  const updated = await Pickup.findById(pickup._id)
+    .populate("food")
+    .populate("donor", "name phone address")
+    .populate("ngo", "name email phone address isApproved")
+    .populate("volunteer", "name email phone");
+
+  res.json({ message: "Pickup request rejected", pickup: updated });
+};

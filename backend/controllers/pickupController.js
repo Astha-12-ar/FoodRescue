@@ -1,0 +1,283 @@
+const FoodDonation = require("../models/FoodDonation");
+const Pickup = require("../models/Pickup");
+const {
+  isValidObjectId,
+  isExpiredDate,
+  canTransitionPickup,
+  syncExpiredDonations
+} = require("../utils/statusHelpers");
+
+function populatePickupQuery(query) {
+  return query
+    .populate("food")
+    .populate("donor", "name phone address")
+    .populate("ngo", "name email phone address")
+    .populate("volunteer", "name phone email");
+}
+
+exports.requestPickup = async (req, res) => {
+  const { foodId } = req.body || {};
+  if (!isValidObjectId(foodId)) {
+    return res.status(400).json({ message: "Valid foodId is required" });
+  }
+
+  await syncExpiredDonations();
+
+  const reservedFood = await FoodDonation.findOneAndUpdate(
+    {
+      _id: foodId,
+      status: "Available",
+      expiresAt: { $gt: new Date() }
+    },
+    { $set: { status: "Reserved" } },
+    { new: true }
+  );
+
+  if (!reservedFood) {
+    const existing = await FoodDonation.findById(foodId);
+    if (!existing) {
+      return res.status(404).json({ message: "Food donation not found" });
+    }
+    if (isExpiredDate(existing.expiresAt)) {
+      if (existing.status === "Available") {
+        existing.status = "Expired";
+        await existing.save();
+      }
+      return res.status(400).json({ message: "Expired food cannot be requested" });
+    }
+    return res.status(409).json({ message: "Food donation is no longer available" });
+  }
+
+  try {
+    const created = await Pickup.create({
+      food: reservedFood._id,
+      donor: reservedFood.donor,
+      ngo: req.user.id,
+      volunteer: null,
+      status: "Pending"
+    });
+
+    const pickup = await populatePickupQuery(Pickup.findById(created._id));
+    res.status(201).json({ pickup });
+  } catch (err) {
+    await FoodDonation.findOneAndUpdate(
+      { _id: reservedFood._id, status: "Reserved" },
+      { $set: { status: "Available" } }
+    );
+    throw err;
+  }
+};
+
+exports.getNgoPickups = async (req, res) => {
+  const pickups = await populatePickupQuery(
+    Pickup.find({ ngo: req.user.id }).sort({ createdAt: -1 })
+  );
+  res.json({ pickups });
+};
+
+exports.cancelNgoPickup = async (req, res) => {
+  const { id } = req.params;
+  if (!isValidObjectId(id)) {
+    return res.status(400).json({ message: "Invalid pickup ID" });
+  }
+
+  const pickup = await Pickup.findById(id);
+  if (!pickup) {
+    return res.status(404).json({ message: "Pickup request not found" });
+  }
+
+  if (pickup.ngo.toString() !== req.user.id) {
+    return res.status(403).json({ message: "You can only cancel your own pickup requests" });
+  }
+
+  if (!canTransitionPickup(pickup.status, "Cancelled")) {
+    return res.status(400).json({
+      message: "Pickup request can only be cancelled before pickup"
+    });
+  }
+
+  pickup.status = "Cancelled";
+  await pickup.save();
+
+  const food = await FoodDonation.findById(pickup.food);
+  if (food && food.status === "Reserved") {
+    food.status = isExpiredDate(food.expiresAt) ? "Expired" : "Available";
+    await food.save();
+  }
+
+  const updated = await populatePickupQuery(Pickup.findById(pickup._id));
+  res.json({ message: "Pickup request cancelled", pickup: updated });
+};
+
+exports.confirmNgoReceipt = async (req, res) => {
+  const { id } = req.params;
+  if (!isValidObjectId(id)) {
+    return res.status(400).json({ message: "Invalid pickup ID" });
+  }
+
+  const pickup = await Pickup.findById(id);
+  if (!pickup) {
+    return res.status(404).json({ message: "Pickup request not found" });
+  }
+
+  if (pickup.ngo.toString() !== req.user.id) {
+    return res.status(403).json({ message: "You can only confirm your own deliveries" });
+  }
+
+  if (!canTransitionPickup(pickup.status, "Completed")) {
+    return res.status(400).json({
+      message: "Only Delivered pickups can be confirmed"
+    });
+  }
+
+  pickup.status = "Completed";
+  await pickup.save();
+
+  const updated = await populatePickupQuery(Pickup.findById(pickup._id));
+  res.json({ message: "Delivery receipt confirmed", pickup: updated });
+};
+
+exports.getVolunteerPickups = async (req, res) => {
+  const pickups = await populatePickupQuery(
+    Pickup.find({ volunteer: req.user.id }).sort({ createdAt: -1 })
+  );
+  res.json({ pickups });
+};
+
+exports.acceptVolunteerTask = async (req, res) => {
+  const { id } = req.params;
+  if (!isValidObjectId(id)) {
+    return res.status(400).json({ message: "Invalid pickup ID" });
+  }
+
+  const pickup = await Pickup.findById(id);
+  if (!pickup) {
+    return res.status(404).json({ message: "Pickup task not found" });
+  }
+
+  if (!pickup.volunteer || pickup.volunteer.toString() !== req.user.id) {
+    return res.status(403).json({ message: "This task is not assigned to you" });
+  }
+
+  if (!canTransitionPickup(pickup.status, "Accepted")) {
+    return res.status(400).json({ message: "Only Assigned tasks can be accepted" });
+  }
+
+  const food = await FoodDonation.findById(pickup.food);
+  if (!food) {
+    return res.status(404).json({ message: "Associated food donation not found" });
+  }
+
+  if (isExpiredDate(food.expiresAt)) {
+    food.status = "Expired";
+    await food.save();
+    return res.status(400).json({ message: "Expired food cannot be picked up" });
+  }
+
+  pickup.status = "Accepted";
+  await pickup.save();
+
+  const updated = await populatePickupQuery(Pickup.findById(pickup._id));
+  res.json({ message: "Task accepted", pickup: updated });
+};
+
+exports.declineVolunteerTask = async (req, res) => {
+  const { id } = req.params;
+  if (!isValidObjectId(id)) {
+    return res.status(400).json({ message: "Invalid pickup ID" });
+  }
+
+  const pickup = await Pickup.findById(id);
+  if (!pickup) {
+    return res.status(404).json({ message: "Pickup task not found" });
+  }
+
+  if (!pickup.volunteer || pickup.volunteer.toString() !== req.user.id) {
+    return res.status(403).json({ message: "This task is not assigned to you" });
+  }
+
+  if (!canTransitionPickup(pickup.status, "Pending")) {
+    return res.status(400).json({ message: "Only Assigned tasks can be declined" });
+  }
+
+  pickup.status = "Pending";
+  pickup.volunteer = null;
+  await pickup.save();
+
+  const updated = await populatePickupQuery(Pickup.findById(pickup._id));
+  res.json({ message: "Task declined and returned to Pending", pickup: updated });
+};
+
+exports.markPickedUp = async (req, res) => {
+  const { id } = req.params;
+  if (!isValidObjectId(id)) {
+    return res.status(400).json({ message: "Invalid pickup ID" });
+  }
+
+  const pickup = await Pickup.findById(id);
+  if (!pickup) {
+    return res.status(404).json({ message: "Pickup task not found" });
+  }
+
+  if (!pickup.volunteer || pickup.volunteer.toString() !== req.user.id) {
+    return res.status(403).json({ message: "This task is not assigned to you" });
+  }
+
+  if (!canTransitionPickup(pickup.status, "Picked Up")) {
+    return res.status(400).json({ message: "Task must be Accepted before marking Picked Up" });
+  }
+
+  const food = await FoodDonation.findById(pickup.food);
+  if (!food) {
+    return res.status(404).json({ message: "Associated food donation not found" });
+  }
+
+  if (isExpiredDate(food.expiresAt)) {
+    food.status = "Expired";
+    await food.save();
+    return res.status(400).json({ message: "Expired food cannot be picked up" });
+  }
+
+  pickup.status = "Picked Up";
+  await pickup.save();
+
+  food.status = "Collected";
+  await food.save();
+
+  const updated = await populatePickupQuery(Pickup.findById(pickup._id));
+  res.json({ message: "Marked as Picked Up", pickup: updated });
+};
+
+exports.markDelivered = async (req, res) => {
+  const { id } = req.params;
+  if (!isValidObjectId(id)) {
+    return res.status(400).json({ message: "Invalid pickup ID" });
+  }
+
+  const pickup = await Pickup.findById(id);
+  if (!pickup) {
+    return res.status(404).json({ message: "Pickup task not found" });
+  }
+
+  if (!pickup.volunteer || pickup.volunteer.toString() !== req.user.id) {
+    return res.status(403).json({ message: "This task is not assigned to you" });
+  }
+
+  if (!canTransitionPickup(pickup.status, "Delivered")) {
+    return res.status(400).json({ message: "Task must be Picked Up before marking Delivered" });
+  }
+
+  const food = await FoodDonation.findById(pickup.food);
+  if (!food) {
+    return res.status(404).json({ message: "Associated food donation not found" });
+  }
+
+  pickup.status = "Delivered";
+  await pickup.save();
+
+  food.status = "Delivered";
+  await food.save();
+
+  const updated = await populatePickupQuery(Pickup.findById(pickup._id));
+  res.json({ message: "Marked as Delivered", pickup: updated });
+};

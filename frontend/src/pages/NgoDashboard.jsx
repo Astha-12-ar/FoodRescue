@@ -1,0 +1,330 @@
+import { useCallback, useEffect, useState } from "react";
+import { donationApi, pickupApi } from "../api/api";
+import AlertMessage from "../components/AlertMessage";
+import StatusBadge from "../components/StatusBadge";
+import { useAuth } from "../context/useAuth";
+import { formatDateTime } from "../utils/dateFormat";
+
+const CANCELLABLE_PICKUP_STATUSES = ["Pending", "Assigned", "Accepted"];
+
+export default function NgoDashboard() {
+  const { user, refreshUser } = useAuth();
+  const [availableDonations, setAvailableDonations] = useState([]);
+  const [pickups, setPickups] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const [busyId, setBusyId] = useState(null);
+
+  const loadData = useCallback(
+    async ({ preserveError = false } = {}) => {
+      if (!user?.isApproved) {
+        setLoading(false);
+        return;
+      }
+
+      if (!preserveError) {
+        setError("");
+      }
+      setLoading(true);
+      try {
+        const [availData, pickupData] = await Promise.all([
+          donationApi.getAvailable(),
+          pickupApi.getNgoPickups()
+        ]);
+        setAvailableDonations(availData.donations || []);
+        setPickups(pickupData.pickups || []);
+      } catch (err) {
+        if (!preserveError) {
+          setError(err.message || "Failed to load NGO dashboard data");
+        }
+      } finally {
+        setLoading(false);
+      }
+    },
+    [user?.isApproved]
+  );
+
+  useEffect(() => {
+    let active = true;
+    if (!user?.isApproved) {
+      return undefined;
+    }
+
+    Promise.all([donationApi.getAvailable(), pickupApi.getNgoPickups()])
+      .then(([availData, pickupData]) => {
+        if (!active) return;
+        setAvailableDonations(availData.donations || []);
+        setPickups(pickupData.pickups || []);
+        setError("");
+      })
+      .catch((err) => {
+        if (active) setError(err.message || "Failed to load NGO dashboard data");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [user?.isApproved]);
+
+  async function handleRefreshStatus() {
+    setError("");
+    setSuccess("");
+    try {
+      const updatedUser = await refreshUser();
+      if (updatedUser?.isApproved) {
+        setSuccess("Your NGO account has been approved!");
+      } else {
+        setError("Your NGO account is still pending admin approval.");
+      }
+    } catch (err) {
+      setError(err.message || "Could not check approval status");
+    }
+  }
+
+  async function handleRequest(foodId) {
+    setError("");
+    setSuccess("");
+    setBusyId(foodId);
+    try {
+      await pickupApi.requestPickup(foodId);
+      setSuccess("Food reserved! Pickup request is now Pending admin assignment.");
+      await loadData();
+    } catch (err) {
+      setError(err.message || "Could not request this donation");
+      await loadData({ preserveError: true });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleCancelPickup(pickupId) {
+    setError("");
+    setSuccess("");
+    setBusyId(pickupId);
+    try {
+      await pickupApi.cancelNgoPickup(pickupId);
+      setSuccess("Pickup request cancelled.");
+      await loadData();
+    } catch (err) {
+      setError(err.message || "Could not cancel request");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleConfirmReceipt(pickupId) {
+    setError("");
+    setSuccess("");
+    setBusyId(pickupId);
+    try {
+      await pickupApi.confirmNgoReceipt(pickupId);
+      setSuccess("Receipt confirmed. Pickup marked as Completed.");
+      await loadData();
+    } catch (err) {
+      setError(err.message || "Could not confirm receipt");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  if (!user?.isApproved) {
+    return (
+      <main className="container page-section">
+        <section className="card pending-card">
+          <h1>NGO Account Pending Approval</h1>
+          <p>
+            Thank you for registering with FoodRescue. An administrator must
+            approve your NGO account before you can browse and request surplus food.
+          </p>
+          <AlertMessage type="error" message={error} onDismiss={() => setError("")} />
+          <AlertMessage
+            type="success"
+            message={success}
+            onDismiss={() => setSuccess("")}
+          />
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={handleRefreshStatus}
+          >
+            Check Approval Status
+          </button>
+        </section>
+      </main>
+    );
+  }
+
+  return (
+    <main className="container page-section">
+      <div className="page-header">
+        <div>
+          <h1>NGO Dashboard</h1>
+          <p className="muted-text">
+            Browse unexpired food donations, manage requests, and confirm deliveries.
+          </p>
+        </div>
+        <button
+          type="button"
+          className="btn btn-outline btn-sm"
+          onClick={() => loadData()}
+          disabled={loading}
+        >
+          Refresh
+        </button>
+      </div>
+
+      <AlertMessage type="error" message={error} onDismiss={() => setError("")} />
+      <AlertMessage
+        type="success"
+        message={success}
+        onDismiss={() => setSuccess("")}
+      />
+
+      <div className="dashboard-layout">
+        <section className="card" aria-labelledby="available-food-heading">
+          <h2 id="available-food-heading">Available Food Donations</h2>
+
+          {loading ? (
+            <p className="loading-state" role="status">
+              Loading available donations...
+            </p>
+          ) : availableDonations.length === 0 ? (
+            <div className="empty-state">
+              <p>No unexpired food donations are currently available.</p>
+              <p className="muted-text">Check back soon or click Refresh.</p>
+            </div>
+          ) : (
+            <div className="item-list">
+              {availableDonations.map((donation) => (
+                <article key={donation._id} className="item-card">
+                  <div className="item-header">
+                    <h3>{donation.foodName}</h3>
+                    <StatusBadge status={donation.status} />
+                  </div>
+                  <dl className="item-details">
+                    <div>
+                      <dt>Quantity</dt>
+                      <dd>
+                        {donation.quantity} {donation.unit}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Donor</dt>
+                      <dd>
+                        {donation.donor?.name || "Donor"}
+                        {donation.donor?.phone ? ` (${donation.donor.phone})` : ""}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Pickup address</dt>
+                      <dd>{donation.address}</dd>
+                    </div>
+                    <div>
+                      <dt>Expires</dt>
+                      <dd>{formatDateTime(donation.expiresAt)}</dd>
+                    </div>
+                  </dl>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => handleRequest(donation._id)}
+                    disabled={busyId === donation._id}
+                  >
+                    {busyId === donation._id ? "Requesting..." : "Request Food"}
+                  </button>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="card" aria-labelledby="ngo-requests-heading">
+          <h2 id="ngo-requests-heading">My Pickup Requests</h2>
+
+          {loading ? (
+            <p className="loading-state" role="status">
+              Loading your requests...
+            </p>
+          ) : pickups.length === 0 ? (
+            <div className="empty-state">
+              <p>You haven&apos;t requested any food donations yet.</p>
+            </div>
+          ) : (
+            <div className="item-list">
+              {pickups.map((pickup) => {
+                const canCancel = CANCELLABLE_PICKUP_STATUSES.includes(pickup.status);
+                const canConfirm = pickup.status === "Delivered";
+                return (
+                  <article key={pickup._id} className="item-card">
+                    <div className="item-header">
+                      <h3>{pickup.food?.foodName || "Food item"}</h3>
+                      <StatusBadge status={pickup.status} />
+                    </div>
+                    <dl className="item-details">
+                      <div>
+                        <dt>Quantity</dt>
+                        <dd>
+                          {pickup.food?.quantity} {pickup.food?.unit}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>Pickup address</dt>
+                        <dd>{pickup.food?.address || "—"}</dd>
+                      </div>
+                      <div>
+                        <dt>Expires</dt>
+                        <dd>{formatDateTime(pickup.food?.expiresAt)}</dd>
+                      </div>
+                      <div>
+                        <dt>Volunteer</dt>
+                        <dd>
+                          {pickup.volunteer
+                            ? `${pickup.volunteer.name}${
+                                pickup.volunteer.phone ? ` (${pickup.volunteer.phone})` : ""
+                              }`
+                            : "Not assigned yet"}
+                        </dd>
+                      </div>
+                    </dl>
+                    {(canCancel || canConfirm) && (
+                      <div className="button-group">
+                        {canCancel && (
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            onClick={() => handleCancelPickup(pickup._id)}
+                            disabled={busyId === pickup._id}
+                          >
+                            {busyId === pickup._id
+                              ? "Cancelling..."
+                              : "Cancel Request"}
+                          </button>
+                        )}
+                        {canConfirm && (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={() => handleConfirmReceipt(pickup._id)}
+                            disabled={busyId === pickup._id}
+                          >
+                            {busyId === pickup._id
+                              ? "Confirming..."
+                              : "Confirm Receipt"}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </div>
+    </main>
+  );
+}
