@@ -16,7 +16,7 @@ async function sweepExpiredDonations(now = new Date()) {
   isSweeping = true;
   try {
     const expiredDonations = await FoodDonation.find({
-      status: { $in: ["Available", "Reserved"] },
+      status: { $in: ["Available", "Reserved", "Collected"] },
       expiresAt: { $lte: now }
     });
 

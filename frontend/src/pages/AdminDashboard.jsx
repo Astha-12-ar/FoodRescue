@@ -23,6 +23,7 @@ export default function AdminDashboard() {
   const [success, setSuccess] = useState("");
   const [busyId, setBusyId] = useState(null);
   const [confirmRejectPickup, setConfirmRejectPickup] = useState(null);
+  const [confirmResolvePickup, setConfirmResolvePickup] = useState(null);
   const abortControllerRef = useRef(null);
 
   const loadData = useCallback(async ({ silent = false } = {}) => {
@@ -173,8 +174,24 @@ export default function AdminDashboard() {
     }
   }
 
+  async function handleResolveExpiredPickup(pickupId) {
+    setError("");
+    setSuccess("");
+    setBusyId(pickupId);
+    try {
+      await adminApi.resolveExpiredPickup(pickupId);
+      setSuccess("Expired in-transit pickup closed.");
+      await loadData();
+    } catch (err) {
+      setError(err.message || "Could not close expired pickup");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   const pendingNgoCount = ngos.filter((ngo) => !ngo.isApproved).length;
   const pendingPickupCount = pickups.filter((p) => p.status === "Pending").length;
+  const interventionCount = pickups.filter((p) => p.requiresAdminIntervention).length;
 
   return (
     <main className="container page-section">
@@ -210,7 +227,8 @@ export default function AdminDashboard() {
           className={`tab-btn ${activeTab === "pickups" ? "active" : ""}`}
           onClick={() => setActiveTab("pickups")}
         >
-          Pickup Requests ({pendingPickupCount} pending)
+          Pickup Requests ({pendingPickupCount} pending
+          {interventionCount > 0 ? `, ${interventionCount} flagged` : ""})
         </button>
         <button
           type="button"
@@ -250,11 +268,21 @@ export default function AdminDashboard() {
               {pickups.map((pickup) => {
                 const canAssign = pickup.status === "Pending";
                 const canReject = REJECTABLE_STATUSES.includes(pickup.status);
+                const canResolveExpired =
+                  Boolean(pickup.requiresAdminIntervention) &&
+                  !["Completed", "Rejected", "Cancelled"].includes(pickup.status);
                 return (
                   <article key={pickup._id} className="item-card">
                     <div className="item-header">
                       <h3>{pickup.food?.foodName || "Food item"}</h3>
-                      <StatusBadge status={pickup.status} />
+                      <div className="badge-group">
+                        {pickup.requiresAdminIntervention && (
+                          <span className="badge badge-danger">
+                            Intervention Required
+                          </span>
+                        )}
+                        <StatusBadge status={pickup.status} />
+                      </div>
                     </div>
                     <dl className="item-details">
                       <div>
@@ -320,7 +348,14 @@ export default function AdminDashboard() {
                       );
                     })()}
 
-                    {(canAssign || canReject) && (
+                    {pickup.requiresAdminIntervention && (
+                      <p className="intervention-note" role="status">
+                        {pickup.interventionReason ||
+                          "Food expired in transit and requires admin intervention."}
+                      </p>
+                    )}
+
+                    {(canAssign || canReject || canResolveExpired) && (
                       <div className="admin-actions">
                         {canAssign && (
                           <div className="assign-row">
@@ -369,6 +404,18 @@ export default function AdminDashboard() {
                             disabled={busyId === pickup._id}
                           >
                             {busyId === pickup._id ? "Rejecting..." : "Reject"}
+                          </button>
+                        )}
+                        {canResolveExpired && (
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            onClick={() => setConfirmResolvePickup(pickup)}
+                            disabled={busyId === pickup._id}
+                          >
+                            {busyId === pickup._id
+                              ? "Closing..."
+                              : "Close Expired Pickup"}
                           </button>
                         )}
                       </div>
@@ -493,6 +540,30 @@ export default function AdminDashboard() {
           setConfirmRejectPickup(null);
         }}
         onClose={() => setConfirmRejectPickup(null)}
+      />
+
+      <ConfirmModal
+        open={Boolean(confirmResolvePickup)}
+        title="Close expired in-transit pickup"
+        message={
+          confirmResolvePickup
+            ? `Mark the flagged in-transit pickup for "${
+                confirmResolvePickup.food?.foodName || "this food item"
+              }" as Cancelled (expired in transit)?`
+            : ""
+        }
+        confirmLabel="Close Pickup"
+        cancelLabel="Go Back"
+        confirming={Boolean(
+          confirmResolvePickup && busyId === confirmResolvePickup._id
+        )}
+        onConfirm={async () => {
+          if (!confirmResolvePickup) return;
+          const pickupId = confirmResolvePickup._id;
+          await handleResolveExpiredPickup(pickupId);
+          setConfirmResolvePickup(null);
+        }}
+        onClose={() => setConfirmResolvePickup(null)}
       />
     </main>
   );

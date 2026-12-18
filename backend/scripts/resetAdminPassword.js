@@ -32,7 +32,7 @@ async function resetAdminPassword() {
     const admin = await User.findOneAndUpdate(
       { email: adminEmail, role: "admin" },
       { $set: { passwordHash } },
-      { new: true }
+      { returnDocument: "after" }
     );
 
     if (!admin) {

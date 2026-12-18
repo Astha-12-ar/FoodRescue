@@ -53,7 +53,7 @@ exports.requestPickup = async (req, res) => {
         const expiredDonation = await FoodDonation.findOneAndUpdate(
           { _id: existing._id, status: "Available" },
           { $set: { status: "Expired" } },
-          { new: true }
+          { returnDocument: "after" }
         );
         if (expiredDonation) {
           await expireFoodAndCancelOpenPickups(expiredDonation);
@@ -171,6 +171,24 @@ exports.confirmNgoReceipt = async (req, res) => {
   if (!canTransitionPickup(pickup.status, "Completed")) {
     return res.status(400).json({
       message: "Only Delivered pickups can be confirmed"
+    });
+  }
+
+  const food = await FoodDonation.findById(pickup.food);
+  if (!food) {
+    return res.status(404).json({ message: "Associated food donation not found" });
+  }
+
+  if (food.status === "Expired" || isExpiredDate(food.expiresAt)) {
+    await expireFoodAndCancelOpenPickups(food);
+    if (!pickup.requiresAdminIntervention) {
+      pickup.requiresAdminIntervention = true;
+      pickup.interventionReason = "Food expired before completion";
+      await pickup.save();
+    }
+    return res.status(400).json({
+      message:
+        "Expired food cannot be marked completed; flagged for admin intervention"
     });
   }
 
@@ -362,6 +380,16 @@ exports.markDelivered = async (req, res) => {
   const food = await FoodDonation.findById(pickup.food);
   if (!food) {
     return res.status(404).json({ message: "Associated food donation not found" });
+  }
+
+  if (food.status === "Expired" || isExpiredDate(food.expiresAt)) {
+    await expireFoodAndCancelOpenPickups(food);
+    const flagged = await populateVolunteerPickupQuery(Pickup.findById(pickup._id));
+    return res.status(400).json({
+      message:
+        "Expired food cannot be marked delivered; flagged for admin intervention",
+      pickup: flagged
+    });
   }
 
   pickup.status = "Delivered";

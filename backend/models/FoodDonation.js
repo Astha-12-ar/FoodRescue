@@ -54,6 +54,10 @@ const foodDonationSchema = new mongoose.Schema(
     expiryWarningSent: {
       type: Boolean,
       default: false
+    },
+    expiryNotified: {
+      type: Boolean,
+      default: false
     }
   },
   { timestamps: true }

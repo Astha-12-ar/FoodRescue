@@ -43,6 +43,15 @@ const pickupSchema = new mongoose.Schema(
       type: String,
       trim: true,
       default: ""
+    },
+    requiresAdminIntervention: {
+      type: Boolean,
+      default: false
+    },
+    interventionReason: {
+      type: String,
+      trim: true,
+      default: ""
     }
   },
   { timestamps: true }

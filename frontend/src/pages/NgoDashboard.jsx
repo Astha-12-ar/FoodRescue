@@ -395,7 +395,7 @@ export default function NgoDashboard() {
             <MapView
               markers={mapMarkers}
               height="320px"
-              loading={loading}
+              loading={loading && mapMarkers.length === 0}
               error={error}
               emptyMessage={
                 availableDonations.length === 0
@@ -539,12 +539,25 @@ export default function NgoDashboard() {
             <div className="item-list">
               {pickups.map((pickup) => {
                 const canCancel = CANCELLABLE_PICKUP_STATUSES.includes(pickup.status);
-                const canConfirm = pickup.status === "Delivered";
+                const isFoodExpired =
+                  Boolean(pickup.requiresAdminIntervention) ||
+                  pickup.food?.status === "Expired" ||
+                  (pickup.food?.expiresAt &&
+                    new Date(pickup.food.expiresAt) <= new Date());
+                const canConfirm =
+                  pickup.status === "Delivered" && !isFoodExpired;
                 return (
                   <article key={pickup._id} className="item-card">
                     <div className="item-header">
                       <h3>{pickup.food?.foodName || "Food item"}</h3>
-                      <StatusBadge status={pickup.status} />
+                      <div className="badge-group">
+                        {pickup.requiresAdminIntervention && (
+                          <span className="badge badge-danger">
+                            Intervention Required
+                          </span>
+                        )}
+                        <StatusBadge status={pickup.status} />
+                      </div>
                     </div>
                     <dl className="item-details">
                       <div>
@@ -578,6 +591,12 @@ export default function NgoDashboard() {
                         </div>
                       )}
                     </dl>
+                    {pickup.requiresAdminIntervention && (
+                      <p className="intervention-note" role="status">
+                        {pickup.interventionReason ||
+                          "Food expired in transit and is awaiting admin intervention."}
+                      </p>
+                    )}
                     {(canCancel || canConfirm) && (
                       <div className="button-group">
                         {canCancel && (

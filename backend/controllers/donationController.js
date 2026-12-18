@@ -212,7 +212,7 @@ exports.updateDonation = async (req, res) => {
       const expiredDonation = await FoodDonation.findOneAndUpdate(
         { _id: donation._id, status: "Available" },
         { $set: { status: "Expired" } },
-        { new: true }
+        { returnDocument: "after" }
       );
       if (expiredDonation) {
         await expireFoodAndCancelOpenPickups(expiredDonation);
@@ -268,7 +268,7 @@ exports.cancelDonation = async (req, res) => {
       const expiredDonation = await FoodDonation.findOneAndUpdate(
         { _id: donation._id, status: "Available" },
         { $set: { status: "Expired" } },
-        { new: true }
+        { returnDocument: "after" }
       );
       if (expiredDonation) {
         await expireFoodAndCancelOpenPickups(expiredDonation);

@@ -41,11 +41,28 @@ function FitMapViewport({ positions, zoom }) {
   useEffect(() => {
     if (positions.length >= 2) {
       const bounds = L.latLngBounds(positions);
-      map.fitBounds(bounds, { padding: [36, 36], maxZoom: 15 });
+      map.fitBounds(bounds, { padding: [36, 36], maxZoom: 15, animate: false });
     } else if (positions.length === 1) {
-      map.setView(positions[0], zoom);
+      map.setView(positions[0], zoom, { animate: false });
     }
   }, [map, positions, zoom]);
+
+  return null;
+}
+
+function MapSafeCleanup() {
+  const map = useMap();
+
+  useEffect(() => {
+    return () => {
+      try {
+        map.stop();
+        map.closePopup();
+      } catch {
+        // Ignore cleanup errors if Leaflet container is already detached
+      }
+    };
+  }, [map]);
 
   return null;
 }
@@ -135,6 +152,8 @@ export default function MapView({
           center={initialCenter}
           zoom={zoom}
           scrollWheelZoom={false}
+          zoomAnimation={false}
+          markerZoomAnimation={false}
           className="leaflet-map-canvas"
         >
           <TileLayer
@@ -146,6 +165,7 @@ export default function MapView({
             }}
           />
           <FitMapViewport positions={positions} zoom={zoom} />
+          <MapSafeCleanup />
           <MapClickHandler
             enabled={interactivePick}
             onPickLocation={onPickLocation}

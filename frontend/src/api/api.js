@@ -192,6 +192,11 @@ export const adminApi = {
     return request(`/admin/pickups/${pickupId}/reject`, {
       method: "PATCH"
     });
+  },
+  resolveExpiredPickup(pickupId) {
+    return request(`/admin/pickups/${pickupId}/resolve-expired`, {
+      method: "PATCH"
+    });
   }
 };
 

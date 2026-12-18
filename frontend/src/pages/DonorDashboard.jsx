@@ -39,6 +39,7 @@ export default function DonorDashboard() {
     ...extractLatLng(user?.location)
   }));
   const [editingId, setEditingId] = useState(null);
+  const [formKey, setFormKey] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState(null);
   const [confirmDonation, setConfirmDonation] = useState(null);
@@ -126,6 +127,7 @@ export default function DonorDashboard() {
 
   function resetForm() {
     setEditingId(null);
+    setFormKey((prev) => prev + 1);
     setForm({
       ...INITIAL_FORM,
       address: user?.address || "",
@@ -251,7 +253,7 @@ export default function DonorDashboard() {
             {editingId ? "Edit Food Donation" : "Add Surplus Food"}
           </h2>
 
-          <form onSubmit={handleSubmit} className="form-stack">
+          <form key={formKey} onSubmit={handleSubmit} className="form-stack">
             <div className="field">
               <label htmlFor="food-name">Food name</label>
               <input

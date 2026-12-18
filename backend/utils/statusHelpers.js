@@ -35,7 +35,7 @@ async function syncExpiredDonations() {
     const expiredDonation = await FoodDonation.findOneAndUpdate(
       { status: "Available", expiresAt: { $lte: now } },
       { $set: { status: "Expired" } },
-      { new: true }
+      { returnDocument: "after" }
     );
     if (!expiredDonation) {
       break;
@@ -76,23 +76,62 @@ async function expireFoodAndCancelOpenPickups(food, reason = "Food expired") {
     );
   }
 
+  const inTransitPickups = await Pickup.find({
+    food: food._id,
+    status: "Picked Up"
+  }).select("_id ngo volunteer requiresAdminIntervention");
+
+  const unflaggedInTransitIds = inTransitPickups
+    .filter((p) => p.requiresAdminIntervention !== true)
+    .map((p) => p._id);
+
+  if (unflaggedInTransitIds.length > 0) {
+    await Pickup.updateMany(
+      { _id: { $in: unflaggedInTransitIds } },
+      {
+        $set: {
+          requiresAdminIntervention: true,
+          interventionReason: "Food expired in transit"
+        }
+      }
+    );
+  }
+
+  const claimedNotification = await FoodDonation.findOneAndUpdate(
+    { _id: food._id, expiryNotified: { $ne: true } },
+    { $set: { expiryNotified: true } },
+    { returnDocument: "after" }
+  );
+  if (!claimedNotification) {
+    return;
+  }
+
   const affectedUsers = [food.donor];
   for (const pickup of openPickups) {
     if (pickup.ngo) affectedUsers.push(pickup.ngo);
     if (pickup.volunteer) affectedUsers.push(pickup.volunteer);
+  }
+  for (const pickup of inTransitPickups) {
+    if (pickup.ngo) affectedUsers.push(pickup.ngo);
+    if (pickup.volunteer) affectedUsers.push(pickup.volunteer);
+  }
+
+  const hasInTransit = inTransitPickups.length > 0;
+  let message = `"${food.foodName}" has expired`;
+  if (hasInTransit) {
+    message = `"${food.foodName}" expired while in transit and requires admin intervention`;
+  } else if (openPickups.length > 0) {
+    message = `"${food.foodName}" expired and its open pickup was cancelled`;
   }
 
   await notifyAndEmit({
     userIds: affectedUsers,
     includeAdmins: true,
     roleRooms: ["role:admin"],
-    type: "donation_expired",
+    type: hasInTransit ? "donation_expired_in_transit" : "donation_expired",
     status: "Expired",
-    message:
-      openPickups.length > 0
-        ? `"${food.foodName}" expired and its open pickup was cancelled`
-        : `"${food.foodName}" has expired`,
-    relatedPickup: openPickups[0]?._id || null,
+    message,
+    relatedPickup: inTransitPickups[0]?._id || openPickups[0]?._id || null,
     relatedDonation: food._id
   });
 }

@@ -188,13 +188,13 @@ h3 {
 
 .role-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
   gap: 1rem;
 }
 
 .dashboard-layout {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
   gap: 1.25rem;
   align-items: start;
 }
@@ -241,7 +241,7 @@ h3 {
 
 .field-row {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
   gap: 0.75rem;
 }
 
@@ -481,11 +481,12 @@ input:user-valid {
 
 .item-header h3 {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .item-details {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
   gap: 0.5rem 1rem;
   margin: 0 0 0.75rem;
   font-size: 0.92rem;
@@ -583,6 +584,7 @@ input:user-valid {
 
 .assign-row select {
   flex: 1 1 190px;
+  min-inline-size: 0;
   min-block-size: 38px;
 }
 
@@ -593,6 +595,10 @@ input:user-valid {
 
   .card {
     padding: 1rem;
+  }
+
+  .notification-dropdown {
+    inline-size: min(calc(100vw - 1.5rem), 340px);
   }
 }
 
@@ -741,7 +747,7 @@ input:user-valid {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: 0 8px 24px rgba(20, 35, 24, 0.14);
-  z-index: 1000;
+  z-index: 1100;
 }
 
 .notification-dropdown-header {
@@ -843,4 +849,15 @@ dialog::backdrop {
   justify-content: flex-end;
   gap: 0.6rem;
   margin-block-start: 0.35rem;
+}
+
+.intervention-note {
+  margin: 0 0 0.75rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: 8px;
+  border: 1px solid var(--danger-border);
+  background-color: var(--danger-bg);
+  color: var(--danger);
+  font-size: 0.9rem;
+  font-weight: 500;
 }

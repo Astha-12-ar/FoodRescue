@@ -180,3 +180,60 @@ exports.rejectPickup = async (req, res) => {
 
   res.json({ message: "Pickup request rejected", pickup: updated });
 };
+
+exports.resolveExpiredPickup = async (req, res) => {
+  const { id } = req.params;
+  if (!isValidObjectId(id)) {
+    return res.status(400).json({ message: "Invalid pickup ID" });
+  }
+
+  const pickup = await Pickup.findById(id);
+  if (!pickup) {
+    return res.status(404).json({ message: "Pickup request not found" });
+  }
+
+  const terminalStatuses = ["Completed", "Rejected", "Cancelled"];
+  if (terminalStatuses.includes(pickup.status)) {
+    return res.status(400).json({ message: "Pickup is already finalized" });
+  }
+
+  const food = await FoodDonation.findById(pickup.food);
+  if (!food) {
+    return res.status(404).json({ message: "Associated food donation not found" });
+  }
+
+  const isExpiredOrFlagged =
+    Boolean(pickup.requiresAdminIntervention) ||
+    food.status === "Expired" ||
+    isExpiredDate(food.expiresAt);
+
+  if (!isExpiredOrFlagged) {
+    return res.status(400).json({
+      message: "Only flagged or expired in-transit pickups can be resolved here"
+    });
+  }
+
+  if (food.status !== "Expired" || !food.expiryNotified) {
+    food.status = "Expired";
+    food.expiryNotified = true;
+    await food.save();
+  }
+
+  pickup.status = "Cancelled";
+  pickup.cancellationReason = "Food expired in transit (admin intervention)";
+  pickup.requiresAdminIntervention = false;
+  await pickup.save();
+
+  const updated = await populateAdminPickupQuery(Pickup.findById(pickup._id));
+
+  await notifyAndEmit({
+    userIds: [pickup.donor, pickup.ngo, pickup.volunteer],
+    type: "pickup_cancelled",
+    status: "Cancelled",
+    message: `Expired in-transit pickup closed by admin for "${food.foodName}"`,
+    relatedPickup: pickup._id,
+    relatedDonation: food._id
+  });
+
+  res.json({ message: "Expired in-transit pickup closed", pickup: updated });
+};

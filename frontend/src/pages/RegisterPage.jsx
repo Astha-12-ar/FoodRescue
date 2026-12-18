@@ -27,6 +27,7 @@ export default function RegisterPage() {
     longitude: ""
   });
   const [showPassword, setShowPassword] = useState(false);
+  const [formKey, setFormKey] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -67,6 +68,7 @@ export default function RegisterPage() {
         ...(locationResult.location ? { location: locationResult.location } : {})
       });
       setSuccess(data.message || "Registered successfully. You can now log in.");
+      setFormKey((prev) => prev + 1);
       setForm({
         name: "",
         email: "",
@@ -96,7 +98,7 @@ export default function RegisterPage() {
         <AlertMessage type="error" message={error} onDismiss={() => setError("")} />
         <AlertMessage type="success" message={success} onDismiss={() => setSuccess("")} />
 
-        <form onSubmit={handleSubmit} className="form-stack">
+        <form key={formKey} onSubmit={handleSubmit} className="form-stack">
           <div className="field">
             <label htmlFor="reg-name">Full name / Organization name</label>
             <input

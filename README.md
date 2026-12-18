@@ -121,7 +121,7 @@ npm run build
 | **Auth** (`/api/auth`) | `POST /register`, `POST /login`, `GET /me`, `PATCH /me/location` | Public (`register`, `login`); authenticated user (`me`, `me/location`) |
 | **Donations** (`/api/donations`) | `POST /`, `GET /mine`, `PUT /:id`, `PATCH /:id/cancel`, `GET /available`, `GET /nearby` | `donor` (create/own CRUD); approved `ngo` (`available`, `nearby`) |
 | **Pickups** (`/api/pickups`) | `POST /`, `GET /ngo`, `PATCH /:id/cancel`, `PATCH /:id/confirm`, `GET /volunteer`, `PATCH /:id/accept`, `PATCH /:id/decline`, `PATCH /:id/pickup`, `PATCH /:id/deliver` | Approved `ngo` (NGO actions); `volunteer` (task actions) |
-| **Admin** (`/api/admin`) | `GET /ngos`, `PATCH /ngos/:id/approve`, `GET /volunteers`, `GET /donations`, `GET /pickups`, `PATCH /pickups/:id/assign`, `PATCH /pickups/:id/reject` | `admin` only |
+| **Admin** (`/api/admin`) | `GET /ngos`, `PATCH /ngos/:id/approve`, `GET /volunteers`, `GET /donations`, `GET /pickups`, `PATCH /pickups/:id/assign`, `PATCH /pickups/:id/reject`, `PATCH /pickups/:id/resolve-expired` | `admin` only |
 | **Notifications** (`/api/notifications`) | `GET /`, `PATCH /read-all`, `PATCH /:id/read` | Authenticated user (own notifications only) |
 
 ## Known Limitations

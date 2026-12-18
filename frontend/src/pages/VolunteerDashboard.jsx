@@ -160,11 +160,23 @@ export default function VolunteerDashboard() {
           <div className="item-list">
             {tasks.map((task) => {
               const isBusy = busyId === task._id;
+              const isExpiredInTransit =
+                Boolean(task.requiresAdminIntervention) ||
+                task.food?.status === "Expired" ||
+                (task.food?.expiresAt &&
+                  new Date(task.food.expiresAt) <= new Date());
               return (
                 <article key={task._id} className="item-card">
                   <div className="item-header">
                     <h3>{task.food?.foodName || "Food donation"}</h3>
-                    <StatusBadge status={task.status} />
+                    <div className="badge-group">
+                      {task.requiresAdminIntervention && (
+                        <span className="badge badge-danger">
+                          Intervention Required
+                        </span>
+                      )}
+                      <StatusBadge status={task.status} />
+                    </div>
                   </div>
 
                   <dl className="item-details">
@@ -269,7 +281,14 @@ export default function VolunteerDashboard() {
                     </div>
                   )}
 
-                  {task.status === "Picked Up" && (
+                  {task.status === "Picked Up" && isExpiredInTransit && (
+                    <p className="intervention-note" role="status">
+                      {task.interventionReason ||
+                        "Food expired before delivery and cannot be marked delivered. Flagged for admin intervention."}
+                    </p>
+                  )}
+
+                  {task.status === "Picked Up" && !isExpiredInTransit && (
                     <div className="button-group">
                       <button
                         type="button"

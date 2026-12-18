@@ -13,6 +13,10 @@ dist-ssr/
 # Logs
 *.log
 
+# Playwright
+test-results/
+playwright-report/
+
 # System files
 .DS_Store
 
