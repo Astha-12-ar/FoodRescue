@@ -2,13 +2,15 @@ import { useCallback, useEffect, useState } from "react";
 import { donationApi } from "../api/api";
 import AlertMessage from "../components/AlertMessage";
 import LocationPickerFields from "../components/LocationPickerFields";
+import MapView from "../components/MapView";
 import StatusBadge from "../components/StatusBadge";
 import { useAuth } from "../context/useAuth";
 import { formatDateTime, toDateTimeLocalValue } from "../utils/dateFormat";
 import {
   buildGeoJsonPoint,
   extractLatLng,
-  formatCoordinates
+  formatCoordinates,
+  geoJsonToLatLng
 } from "../utils/locationHelpers";
 
 const INITIAL_FORM = {
@@ -283,6 +285,31 @@ export default function DonorDashboard() {
                 setForm((prev) => ({ ...prev, latitude, longitude }))
               }
             />
+
+            {(() => {
+              const parsed = buildGeoJsonPoint(form.latitude, form.longitude);
+              const pickedLatLng = geoJsonToLatLng(parsed.location);
+              const markers = pickedLatLng
+                ? [
+                    {
+                      id: "donor-picked",
+                      position: pickedLatLng,
+                      label: form.foodName.trim() || "Selected pickup location"
+                    }
+                  ]
+                : [];
+              return (
+                <MapView
+                  markers={markers}
+                  height="230px"
+                  interactivePick={true}
+                  ariaLabel="Pick donation location on map"
+                  onPickLocation={({ latitude, longitude }) =>
+                    setForm((prev) => ({ ...prev, latitude, longitude }))
+                  }
+                />
+              );
+            })()}
 
             <div className="button-group">
               <button

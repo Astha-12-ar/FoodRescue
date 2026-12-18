@@ -55,13 +55,18 @@ exports.getAllDonations = async (req, res) => {
   res.json({ donations });
 };
 
-exports.getAllPickups = async (req, res) => {
-  const pickups = await Pickup.find()
+function populateAdminPickupQuery(query) {
+  return query
     .populate("food")
     .populate("donor", "name phone address")
-    .populate("ngo", "name email phone address isApproved")
-    .populate("volunteer", "name email phone")
-    .sort({ createdAt: -1 });
+    .populate("ngo", "name email phone address isApproved location")
+    .populate("volunteer", "name email phone");
+}
+
+exports.getAllPickups = async (req, res) => {
+  const pickups = await populateAdminPickupQuery(
+    Pickup.find().sort({ createdAt: -1 })
+  );
 
   res.json({ pickups });
 };
@@ -109,11 +114,7 @@ exports.assignVolunteer = async (req, res) => {
   pickup.status = "Assigned";
   await pickup.save();
 
-  const updated = await Pickup.findById(pickup._id)
-    .populate("food")
-    .populate("donor", "name phone address")
-    .populate("ngo", "name email phone address isApproved")
-    .populate("volunteer", "name email phone");
+  const updated = await populateAdminPickupQuery(Pickup.findById(pickup._id));
 
   res.json({ message: "Volunteer assigned", pickup: updated });
 };
@@ -144,11 +145,7 @@ exports.rejectPickup = async (req, res) => {
     await food.save();
   }
 
-  const updated = await Pickup.findById(pickup._id)
-    .populate("food")
-    .populate("donor", "name phone address")
-    .populate("ngo", "name email phone address isApproved")
-    .populate("volunteer", "name email phone");
+  const updated = await populateAdminPickupQuery(Pickup.findById(pickup._id));
 
   res.json({ message: "Pickup request rejected", pickup: updated });
 };

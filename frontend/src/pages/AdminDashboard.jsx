@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { adminApi } from "../api/api";
 import AlertMessage from "../components/AlertMessage";
+import MapView from "../components/MapView";
 import StatusBadge from "../components/StatusBadge";
 import { formatDateTime } from "../utils/dateFormat";
+import { buildPickupMarkers } from "../utils/locationHelpers";
 
 const REJECTABLE_STATUSES = ["Pending", "Assigned", "Accepted"];
 
@@ -230,6 +232,34 @@ export default function AdminDashboard() {
                         <dd>{formatDateTime(pickup.food?.expiresAt)}</dd>
                       </div>
                     </dl>
+
+                    {(() => {
+                      const { markers, hasPickupPoint, hasDropPoint } =
+                        buildPickupMarkers(pickup);
+                      if (markers.length === 0) {
+                        return (
+                          <p className="hint">
+                            No map coordinates available for this pickup.
+                          </p>
+                        );
+                      }
+                      return (
+                        <div className="pickup-map-block">
+                          <MapView
+                            markers={markers}
+                            height="210px"
+                            ariaLabel={`Map for ${pickup.food?.foodName || "pickup"}`}
+                          />
+                          {(!hasPickupPoint || !hasDropPoint) && (
+                            <p className="hint">
+                              {!hasPickupPoint
+                                ? "Donor pickup coordinates not provided."
+                                : "NGO drop-off coordinates not provided."}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {(canAssign || canReject) && (
                       <div className="admin-actions">

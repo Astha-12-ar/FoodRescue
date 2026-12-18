@@ -2,13 +2,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { authApi, donationApi, pickupApi } from "../api/api";
 import AlertMessage from "../components/AlertMessage";
 import LocationPickerFields from "../components/LocationPickerFields";
+import MapView from "../components/MapView";
 import StatusBadge from "../components/StatusBadge";
 import { useAuth } from "../context/useAuth";
 import { formatDateTime } from "../utils/dateFormat";
 import {
   buildGeoJsonPoint,
   extractLatLng,
-  formatCoordinates
+  formatCoordinates,
+  geoJsonToLatLng
 } from "../utils/locationHelpers";
 
 const CANCELLABLE_PICKUP_STATUSES = ["Pending", "Assigned", "Accepted"];
@@ -312,6 +314,65 @@ export default function NgoDashboard() {
             </button>
           </div>
         </form>
+      </section>
+
+      <section className="card map-card-block" aria-labelledby="ngo-map-heading">
+        <div className="section-header-row">
+          <h2 id="ngo-map-heading">Available Donations Map</h2>
+        </div>
+        {(() => {
+          const mapMarkers = [];
+          const ngoLatLng = geoJsonToLatLng(user?.location);
+          if (ngoLatLng) {
+            mapMarkers.push({
+              id: "ngo-self",
+              position: ngoLatLng,
+              label: `Your NGO (${user?.name || "NGO"})`
+            });
+          }
+          for (const donation of availableDonations) {
+            const pos = geoJsonToLatLng(donation.location);
+            if (!pos) continue;
+            mapMarkers.push({
+              id: donation._id,
+              position: pos,
+              popupContent: (
+                <div className="map-popup">
+                  <strong>{donation.foodName}</strong>
+                  <p>
+                    {donation.quantity} {donation.unit}
+                  </p>
+                  <p>Expires: {formatDateTime(donation.expiresAt)}</p>
+                  {typeof donation.distanceKm === "number" && (
+                    <p>{donation.distanceKm} km away</p>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => handleRequest(donation._id)}
+                    disabled={busyId === donation._id}
+                  >
+                    {busyId === donation._id ? "Requesting..." : "Request Food"}
+                  </button>
+                </div>
+              )
+            });
+          }
+          return (
+            <MapView
+              markers={mapMarkers}
+              height="320px"
+              loading={loading}
+              error={error}
+              emptyMessage={
+                availableDonations.length === 0
+                  ? "No unexpired food donations to show on the map."
+                  : "None of the listed donations or your NGO have map coordinates yet."
+              }
+              ariaLabel="Nearby available donations map"
+            />
+          );
+        })()}
       </section>
 
       <div className="dashboard-layout">

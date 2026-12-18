@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { pickupApi } from "../api/api";
 import AlertMessage from "../components/AlertMessage";
+import MapView from "../components/MapView";
 import StatusBadge from "../components/StatusBadge";
 import { formatDateTime } from "../utils/dateFormat";
+import { buildPickupMarkers } from "../utils/locationHelpers";
 
 export default function VolunteerDashboard() {
   const [tasks, setTasks] = useState([]);
@@ -139,6 +141,34 @@ export default function VolunteerDashboard() {
                       <dd>{formatDateTime(task.food?.expiresAt)}</dd>
                     </div>
                   </dl>
+
+                  {(() => {
+                    const { markers, hasPickupPoint, hasDropPoint } =
+                      buildPickupMarkers(task);
+                    if (markers.length === 0) {
+                      return (
+                        <p className="hint">
+                          No map coordinates available for this pickup yet.
+                        </p>
+                      );
+                    }
+                    return (
+                      <div className="pickup-map-block">
+                        <MapView
+                          markers={markers}
+                          height="220px"
+                          ariaLabel={`Map for ${task.food?.foodName || "pickup task"}`}
+                        />
+                        {(!hasPickupPoint || !hasDropPoint) && (
+                          <p className="hint">
+                            {!hasPickupPoint
+                              ? "Donor pickup coordinates not provided."
+                              : "NGO drop-off coordinates not provided."}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   {task.status === "Assigned" && (
                     <div className="button-group">

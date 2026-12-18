@@ -16,6 +16,14 @@ function populatePickupQuery(query) {
     .populate("volunteer", "name phone email");
 }
 
+function populateVolunteerPickupQuery(query) {
+  return query
+    .populate("food")
+    .populate("donor", "name phone address")
+    .populate("ngo", "name phone address location")
+    .populate("volunteer", "name phone email");
+}
+
 exports.requestPickup = async (req, res) => {
   const { foodId } = req.body || {};
   if (!isValidObjectId(foodId)) {
@@ -139,7 +147,7 @@ exports.confirmNgoReceipt = async (req, res) => {
 };
 
 exports.getVolunteerPickups = async (req, res) => {
-  const pickups = await populatePickupQuery(
+  const pickups = await populateVolunteerPickupQuery(
     Pickup.find({ volunteer: req.user.id }).sort({ createdAt: -1 })
   );
   res.json({ pickups });
@@ -177,7 +185,7 @@ exports.acceptVolunteerTask = async (req, res) => {
   pickup.status = "Accepted";
   await pickup.save();
 
-  const updated = await populatePickupQuery(Pickup.findById(pickup._id));
+  const updated = await populateVolunteerPickupQuery(Pickup.findById(pickup._id));
   res.json({ message: "Task accepted", pickup: updated });
 };
 
@@ -204,8 +212,14 @@ exports.declineVolunteerTask = async (req, res) => {
   pickup.volunteer = null;
   await pickup.save();
 
-  const updated = await populatePickupQuery(Pickup.findById(pickup._id));
-  res.json({ message: "Task declined and returned to Pending", pickup: updated });
+  res.json({
+    message: "Task declined and returned to Pending",
+    pickup: {
+      _id: pickup._id,
+      status: pickup.status,
+      volunteer: null
+    }
+  });
 };
 
 exports.markPickedUp = async (req, res) => {
@@ -243,7 +257,7 @@ exports.markPickedUp = async (req, res) => {
   food.status = "Collected";
   await food.save();
 
-  const updated = await populatePickupQuery(Pickup.findById(pickup._id));
+  const updated = await populateVolunteerPickupQuery(Pickup.findById(pickup._id));
   res.json({ message: "Marked as Picked Up", pickup: updated });
 };
 
@@ -277,6 +291,6 @@ exports.markDelivered = async (req, res) => {
   food.status = "Delivered";
   await food.save();
 
-  const updated = await populatePickupQuery(Pickup.findById(pickup._id));
+  const updated = await populateVolunteerPickupQuery(Pickup.findById(pickup._id));
   res.json({ message: "Marked as Delivered", pickup: updated });
 };

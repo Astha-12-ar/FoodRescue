@@ -1,3 +1,34 @@
+/**
+ * Converts a stored GeoJSON Point ({ type: "Point", coordinates: [longitude, latitude] })
+ * into a Leaflet [latitude, longitude] tuple. Returns null when missing or invalid.
+ */
+export function geoJsonToLatLng(location) {
+  if (
+    !location ||
+    location.type !== "Point" ||
+    !Array.isArray(location.coordinates) ||
+    location.coordinates.length !== 2
+  ) {
+    return null;
+  }
+
+  const [lng, lat] = location.coordinates;
+  if (
+    typeof lat !== "number" ||
+    typeof lng !== "number" ||
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lng) ||
+    lat < -90 ||
+    lat > 90 ||
+    lng < -180 ||
+    lng > 180
+  ) {
+    return null;
+  }
+
+  return [lat, lng];
+}
+
 export function buildGeoJsonPoint(latitudeInput, longitudeInput) {
   const latStr = String(latitudeInput ?? "").trim();
   const lngStr = String(longitudeInput ?? "").trim();
@@ -33,20 +64,11 @@ export function buildGeoJsonPoint(latitudeInput, longitudeInput) {
 }
 
 export function extractLatLng(location) {
-  if (
-    !location ||
-    location.type !== "Point" ||
-    !Array.isArray(location.coordinates) ||
-    location.coordinates.length !== 2
-  ) {
+  const latLng = geoJsonToLatLng(location);
+  if (!latLng) {
     return { latitude: "", longitude: "" };
   }
-
-  const [lng, lat] = location.coordinates;
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
-    return { latitude: "", longitude: "" };
-  }
-
+  const [lat, lng] = latLng;
   return {
     latitude: String(lat),
     longitude: String(lng)
@@ -54,7 +76,36 @@ export function extractLatLng(location) {
 }
 
 export function formatCoordinates(location) {
-  const { latitude, longitude } = extractLatLng(location);
-  if (!latitude || !longitude) return "";
-  return `${Number(latitude).toFixed(4)}, ${Number(longitude).toFixed(4)}`;
+  const latLng = geoJsonToLatLng(location);
+  if (!latLng) return "";
+  const [lat, lng] = latLng;
+  return `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+}
+
+export function buildPickupMarkers(pickup) {
+  const markers = [];
+  const pickupPosition = geoJsonToLatLng(pickup?.food?.location);
+  const dropPosition = geoJsonToLatLng(pickup?.ngo?.location);
+
+  if (pickupPosition) {
+    markers.push({
+      id: `${pickup._id}-pickup`,
+      position: pickupPosition,
+      label: `Pickup: ${pickup.food?.foodName || "Food"} (${pickup.donor?.name || "Donor"})`
+    });
+  }
+
+  if (dropPosition) {
+    markers.push({
+      id: `${pickup._id}-drop`,
+      position: dropPosition,
+      label: `Drop-off: ${pickup.ngo?.name || "NGO"}`
+    });
+  }
+
+  return {
+    markers,
+    hasPickupPoint: Boolean(pickupPosition),
+    hasDropPoint: Boolean(dropPosition)
+  };
 }
