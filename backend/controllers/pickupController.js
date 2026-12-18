@@ -7,6 +7,7 @@ const {
   syncExpiredDonations,
   expireFoodAndCancelOpenPickups
 } = require("../utils/statusHelpers");
+const { notifyAndEmit } = require("../utils/notifications");
 
 function populatePickupQuery(query) {
   return query
@@ -49,8 +50,14 @@ exports.requestPickup = async (req, res) => {
     }
     if (isExpiredDate(existing.expiresAt)) {
       if (existing.status === "Available") {
-        existing.status = "Expired";
-        await existing.save();
+        const expiredDonation = await FoodDonation.findOneAndUpdate(
+          { _id: existing._id, status: "Available" },
+          { $set: { status: "Expired" } },
+          { new: true }
+        );
+        if (expiredDonation) {
+          await expireFoodAndCancelOpenPickups(expiredDonation);
+        }
       }
       return res.status(400).json({ message: "Expired food cannot be requested" });
     }
@@ -67,6 +74,18 @@ exports.requestPickup = async (req, res) => {
     });
 
     const pickup = await populatePickupQuery(Pickup.findById(created._id));
+
+    await notifyAndEmit({
+      userIds: [reservedFood.donor, req.user.id],
+      includeAdmins: true,
+      roleRooms: ["role:ngo"],
+      type: "pickup_reserved",
+      status: "Pending",
+      message: `Food "${reservedFood.foodName}" was reserved for pickup`,
+      relatedPickup: created._id,
+      relatedDonation: reservedFood._id
+    });
+
     res.status(201).json({ pickup });
   } catch (err) {
     await FoodDonation.findOneAndUpdate(
@@ -110,11 +129,27 @@ exports.cancelNgoPickup = async (req, res) => {
 
   const food = await FoodDonation.findById(pickup.food);
   if (food && food.status === "Reserved") {
-    food.status = isExpiredDate(food.expiresAt) ? "Expired" : "Available";
-    await food.save();
+    if (isExpiredDate(food.expiresAt)) {
+      await expireFoodAndCancelOpenPickups(food);
+    } else {
+      food.status = "Available";
+      await food.save();
+    }
   }
 
   const updated = await populatePickupQuery(Pickup.findById(pickup._id));
+
+  await notifyAndEmit({
+    userIds: [pickup.donor, pickup.volunteer],
+    includeAdmins: true,
+    roleRooms: ["role:ngo"],
+    type: "pickup_cancelled",
+    status: "Cancelled",
+    message: `Pickup request cancelled for "${updated?.food?.foodName || "food donation"}"`,
+    relatedPickup: pickup._id,
+    relatedDonation: pickup.food
+  });
+
   res.json({ message: "Pickup request cancelled", pickup: updated });
 };
 
@@ -143,6 +178,17 @@ exports.confirmNgoReceipt = async (req, res) => {
   await pickup.save();
 
   const updated = await populatePickupQuery(Pickup.findById(pickup._id));
+
+  await notifyAndEmit({
+    userIds: [pickup.donor, pickup.volunteer],
+    includeAdmins: true,
+    type: "pickup_completed",
+    status: "Completed",
+    message: `Delivery confirmed for "${updated?.food?.foodName || "food donation"}"`,
+    relatedPickup: pickup._id,
+    relatedDonation: pickup.food
+  });
+
   res.json({ message: "Delivery receipt confirmed", pickup: updated });
 };
 
@@ -186,6 +232,17 @@ exports.acceptVolunteerTask = async (req, res) => {
   await pickup.save();
 
   const updated = await populateVolunteerPickupQuery(Pickup.findById(pickup._id));
+
+  await notifyAndEmit({
+    userIds: [pickup.donor, pickup.ngo],
+    includeAdmins: true,
+    type: "pickup_accepted",
+    status: "Accepted",
+    message: `Volunteer accepted pickup for "${food.foodName}"`,
+    relatedPickup: pickup._id,
+    relatedDonation: food._id
+  });
+
   res.json({ message: "Task accepted", pickup: updated });
 };
 
@@ -211,6 +268,17 @@ exports.declineVolunteerTask = async (req, res) => {
   pickup.status = "Pending";
   pickup.volunteer = null;
   await pickup.save();
+
+  const foodDoc = await FoodDonation.findById(pickup.food).select("foodName");
+  await notifyAndEmit({
+    userIds: [pickup.donor, pickup.ngo],
+    includeAdmins: true,
+    type: "pickup_declined",
+    status: "Pending",
+    message: `Volunteer declined pickup for "${foodDoc?.foodName || "food donation"}"`,
+    relatedPickup: pickup._id,
+    relatedDonation: pickup.food
+  });
 
   res.json({
     message: "Task declined and returned to Pending",
@@ -258,6 +326,17 @@ exports.markPickedUp = async (req, res) => {
   await food.save();
 
   const updated = await populateVolunteerPickupQuery(Pickup.findById(pickup._id));
+
+  await notifyAndEmit({
+    userIds: [pickup.donor, pickup.ngo],
+    includeAdmins: true,
+    type: "pickup_picked_up",
+    status: "Picked Up",
+    message: `"${food.foodName}" has been picked up`,
+    relatedPickup: pickup._id,
+    relatedDonation: food._id
+  });
+
   res.json({ message: "Marked as Picked Up", pickup: updated });
 };
 
@@ -292,5 +371,16 @@ exports.markDelivered = async (req, res) => {
   await food.save();
 
   const updated = await populateVolunteerPickupQuery(Pickup.findById(pickup._id));
+
+  await notifyAndEmit({
+    userIds: [pickup.donor, pickup.ngo],
+    includeAdmins: true,
+    type: "pickup_delivered",
+    status: "Delivered",
+    message: `"${food.foodName}" has been delivered`,
+    relatedPickup: pickup._id,
+    relatedDonation: food._id
+  });
+
   res.json({ message: "Marked as Delivered", pickup: updated });
 };

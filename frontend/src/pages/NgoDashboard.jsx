@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { authApi, donationApi, pickupApi } from "../api/api";
 import AlertMessage from "../components/AlertMessage";
+import ConfirmModal from "../components/ConfirmModal";
 import LocationPickerFields from "../components/LocationPickerFields";
 import MapView from "../components/MapView";
 import StatusBadge from "../components/StatusBadge";
 import { useAuth } from "../context/useAuth";
+import { useSocket } from "../context/useSocket";
 import { formatDateTime } from "../utils/dateFormat";
 import {
   buildGeoJsonPoint,
@@ -28,6 +30,7 @@ const PRIORITY_BADGE_CLASSES = {
 
 export default function NgoDashboard() {
   const { user, refreshUser } = useAuth();
+  const { subscribeUpdates } = useSocket();
   const isApproved = user?.isApproved;
   const ngoLocation = user?.location;
   const [availableDonations, setAvailableDonations] = useState([]);
@@ -42,12 +45,13 @@ export default function NgoDashboard() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [busyId, setBusyId] = useState(null);
+  const [confirmPickup, setConfirmPickup] = useState(null);
   const abortControllerRef = useRef(null);
 
   const locationForm = editedLocationForm ?? extractLatLng(ngoLocation);
 
   const loadData = useCallback(
-    async ({ preserveError = false, distance = maxDistance } = {}) => {
+    async ({ preserveError = false, silent = false, distance = maxDistance } = {}) => {
       if (isApproved !== true) {
         setLoading(false);
         return;
@@ -59,10 +63,12 @@ export default function NgoDashboard() {
       const controller = new AbortController();
       abortControllerRef.current = controller;
 
-      if (!preserveError) {
+      if (!preserveError && !silent) {
         setError("");
       }
-      setLoading(true);
+      if (!silent) {
+        setLoading(true);
+      }
       try {
         const [availData, pickupData] = await Promise.all([
           donationApi.getNearby({ maxDistance: distance }, { signal: controller.signal }),
@@ -78,7 +84,7 @@ export default function NgoDashboard() {
         if (err?.name === "AbortError" || controller.signal.aborted) {
           return;
         }
-        if (!preserveError) {
+        if (!preserveError && !silent) {
           setError(err.message || "Failed to load NGO dashboard data");
         }
       } finally {
@@ -125,11 +131,38 @@ export default function NgoDashboard() {
 
     return () => {
       controller.abort();
-      if (abortControllerRef.current === controller) {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
         abortControllerRef.current = null;
       }
     };
   }, [isApproved]);
+
+  useEffect(() => {
+    let timerId = null;
+    const unsubscribe = subscribeUpdates((event) => {
+      if (event?.type === "ngo_approved") {
+        refreshUser();
+        return;
+      }
+      if (isApproved === true) {
+        if (timerId) {
+          clearTimeout(timerId);
+        }
+        timerId = setTimeout(() => {
+          timerId = null;
+          loadData({ preserveError: true, silent: true });
+        }, 300);
+      }
+    });
+
+    return () => {
+      if (timerId) {
+        clearTimeout(timerId);
+      }
+      unsubscribe();
+    };
+  }, [subscribeUpdates, isApproved, refreshUser, loadData]);
 
   async function handleRefreshStatus() {
     setError("");
@@ -538,6 +571,12 @@ export default function NgoDashboard() {
                             : "Not assigned yet"}
                         </dd>
                       </div>
+                      {pickup.status === "Cancelled" && pickup.cancellationReason && (
+                        <div>
+                          <dt>Cancellation reason</dt>
+                          <dd>{pickup.cancellationReason}</dd>
+                        </div>
+                      )}
                     </dl>
                     {(canCancel || canConfirm) && (
                       <div className="button-group">
@@ -545,7 +584,7 @@ export default function NgoDashboard() {
                           <button
                             type="button"
                             className="btn btn-danger btn-sm"
-                            onClick={() => handleCancelPickup(pickup._id)}
+                            onClick={() => setConfirmPickup(pickup)}
                             disabled={busyId === pickup._id}
                           >
                             {busyId === pickup._id
@@ -574,6 +613,28 @@ export default function NgoDashboard() {
           )}
         </section>
       </div>
+
+      <ConfirmModal
+        open={Boolean(confirmPickup)}
+        title="Cancel pickup request"
+        message={
+          confirmPickup
+            ? `Cancel pickup request for "${
+                confirmPickup.food?.foodName || "this food item"
+              }"?`
+            : ""
+        }
+        confirmLabel="Cancel Request"
+        cancelLabel="Keep Request"
+        confirming={Boolean(confirmPickup && busyId === confirmPickup._id)}
+        onConfirm={async () => {
+          if (!confirmPickup) return;
+          const pickupId = confirmPickup._id;
+          await handleCancelPickup(pickupId);
+          setConfirmPickup(null);
+        }}
+        onClose={() => setConfirmPickup(null)}
+      />
     </main>
   );
 }

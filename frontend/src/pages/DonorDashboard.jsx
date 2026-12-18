@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { donationApi } from "../api/api";
 import AlertMessage from "../components/AlertMessage";
+import ConfirmModal from "../components/ConfirmModal";
 import LocationPickerFields from "../components/LocationPickerFields";
 import MapView from "../components/MapView";
 import StatusBadge from "../components/StatusBadge";
 import { useAuth } from "../context/useAuth";
+import { useSocket } from "../context/useSocket";
 import { formatDateTime, toDateTimeLocalValue } from "../utils/dateFormat";
 import {
   buildGeoJsonPoint,
@@ -25,6 +27,7 @@ const INITIAL_FORM = {
 
 export default function DonorDashboard() {
   const { user } = useAuth();
+  const { subscribeUpdates } = useSocket();
   const [donations, setDonations] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -38,38 +41,88 @@ export default function DonorDashboard() {
   const [editingId, setEditingId] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState(null);
+  const [confirmDonation, setConfirmDonation] = useState(null);
+  const abortControllerRef = useRef(null);
 
-  const loadDonations = useCallback(async () => {
+  const loadDonations = useCallback(async ({ silent = false } = {}) => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     try {
-      const data = await donationApi.getMine();
+      const data = await donationApi.getMine({ signal: controller.signal });
+      if (controller.signal.aborted) return;
       setDonations(data.donations || []);
-      setError("");
+      if (!silent) {
+        setError("");
+      }
     } catch (err) {
-      setError(err.message || "Failed to load your donations");
+      if (err?.name === "AbortError" || controller.signal.aborted) {
+        return;
+      }
+      if (!silent) {
+        setError(err.message || "Failed to load your donations");
+      }
     } finally {
-      setLoading(false);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
     donationApi
-      .getMine()
+      .getMine({ signal: controller.signal })
       .then((data) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setDonations(data.donations || []);
         setError("");
       })
       .catch((err) => {
-        if (active) setError(err.message || "Failed to load your donations");
+        if (err?.name === "AbortError" || controller.signal.aborted) {
+          return;
+        }
+        setError(err.message || "Failed to load your donations");
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+          setLoading(false);
+        }
       });
     return () => {
-      active = false;
+      controller.abort();
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
     };
   }, []);
+
+  useEffect(() => {
+    let timerId = null;
+    const unsubscribe = subscribeUpdates(() => {
+      if (timerId) {
+        clearTimeout(timerId);
+      }
+      timerId = setTimeout(() => {
+        timerId = null;
+        loadDonations({ silent: true });
+      }, 300);
+    });
+
+    return () => {
+      if (timerId) {
+        clearTimeout(timerId);
+      }
+      unsubscribe();
+    };
+  }, [subscribeUpdates, loadDonations]);
 
   function resetForm() {
     setEditingId(null);
@@ -397,7 +450,7 @@ export default function DonorDashboard() {
                         <button
                           type="button"
                           className="btn btn-danger btn-sm"
-                          onClick={() => handleCancel(donation._id)}
+                          onClick={() => setConfirmDonation(donation)}
                           disabled={busyId === donation._id}
                         >
                           {busyId === donation._id ? "Cancelling..." : "Cancel"}
@@ -411,6 +464,26 @@ export default function DonorDashboard() {
           )}
         </section>
       </div>
+
+      <ConfirmModal
+        open={Boolean(confirmDonation)}
+        title="Cancel food donation"
+        message={
+          confirmDonation
+            ? `Cancel donation "${confirmDonation.foodName}"? NGOs will no longer be able to request it.`
+            : ""
+        }
+        confirmLabel="Cancel Donation"
+        cancelLabel="Keep Donation"
+        confirming={Boolean(confirmDonation && busyId === confirmDonation._id)}
+        onConfirm={async () => {
+          if (!confirmDonation) return;
+          const donationId = confirmDonation._id;
+          await handleCancel(donationId);
+          setConfirmDonation(null);
+        }}
+        onClose={() => setConfirmDonation(null)}
+      />
     </main>
   );
 }

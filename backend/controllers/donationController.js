@@ -3,7 +3,8 @@ const User = require("../models/User");
 const {
   isValidObjectId,
   isExpiredDate,
-  syncExpiredDonations
+  syncExpiredDonations,
+  expireFoodAndCancelOpenPickups
 } = require("../utils/statusHelpers");
 const {
   calculatePriority,
@@ -11,6 +12,7 @@ const {
   calculateMatchScore
 } = require("../utils/priority");
 const { parseLocationInput } = require("../utils/location");
+const { notifyAndEmit } = require("../utils/notifications");
 
 const DEFAULT_MAX_DISTANCE_METERS = 10000;
 const MAX_DISTANCE_LIMIT_METERS = 100000;
@@ -170,6 +172,14 @@ exports.createDonation = async (req, res) => {
     status: "Available"
   });
 
+  await notifyAndEmit({
+    roleRooms: ["role:ngo"],
+    type: "donation_created",
+    status: "Available",
+    message: `New food donation posted: "${donation.foodName}"`,
+    relatedDonation: donation._id
+  });
+
   res.status(201).json({ donation });
 };
 
@@ -199,8 +209,14 @@ exports.updateDonation = async (req, res) => {
 
   if (isExpiredDate(donation.expiresAt)) {
     if (donation.status === "Available") {
-      donation.status = "Expired";
-      await donation.save();
+      const expiredDonation = await FoodDonation.findOneAndUpdate(
+        { _id: donation._id, status: "Available" },
+        { $set: { status: "Expired" } },
+        { new: true }
+      );
+      if (expiredDonation) {
+        await expireFoodAndCancelOpenPickups(expiredDonation);
+      }
     }
     return res.status(400).json({ message: "Expired donations cannot be edited" });
   }
@@ -219,6 +235,14 @@ exports.updateDonation = async (req, res) => {
     donation.location = undefined;
   }
   await donation.save();
+
+  await notifyAndEmit({
+    roleRooms: ["role:ngo"],
+    type: "donation_updated",
+    status: donation.status,
+    message: `Food donation updated: "${donation.foodName}"`,
+    relatedDonation: donation._id
+  });
 
   res.json({ donation });
 };
@@ -241,8 +265,14 @@ exports.cancelDonation = async (req, res) => {
 
   if (isExpiredDate(donation.expiresAt)) {
     if (donation.status === "Available") {
-      donation.status = "Expired";
-      await donation.save();
+      const expiredDonation = await FoodDonation.findOneAndUpdate(
+        { _id: donation._id, status: "Available" },
+        { $set: { status: "Expired" } },
+        { new: true }
+      );
+      if (expiredDonation) {
+        await expireFoodAndCancelOpenPickups(expiredDonation);
+      }
     }
     return res.status(400).json({ message: "Expired donations cannot be cancelled" });
   }
@@ -253,6 +283,14 @@ exports.cancelDonation = async (req, res) => {
 
   donation.status = "Cancelled";
   await donation.save();
+
+  await notifyAndEmit({
+    roleRooms: ["role:ngo"],
+    type: "donation_cancelled",
+    status: "Cancelled",
+    message: `Food donation cancelled: "${donation.foodName}"`,
+    relatedDonation: donation._id
+  });
 
   res.json({ message: "Donation cancelled", donation });
 };

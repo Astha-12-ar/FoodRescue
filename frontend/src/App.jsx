@@ -2,6 +2,7 @@ import { BrowserRouter, Link, Navigate, Route, Routes } from "react-router-dom";
 import Navbar from "./components/Navbar";
 import ProtectedRoute, { SessionErrorScreen } from "./components/ProtectedRoute";
 import { AuthProvider } from "./context/AuthContext";
+import { SocketProvider } from "./context/SocketContext";
 import { getDashboardPath } from "./context/authHelpers";
 import { useAuth } from "./context/useAuth";
 import AdminDashboard from "./pages/AdminDashboard";
@@ -87,7 +88,8 @@ export default function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
-        <div className="app-shell">
+        <SocketProvider>
+          <div className="app-shell">
           <Navbar />
           <Routes>
             <Route path="/" element={<HomePage />} />
@@ -129,7 +131,8 @@ export default function App() {
 
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
-        </div>
+          </div>
+        </SocketProvider>
       </AuthProvider>
     </BrowserRouter>
   );

@@ -1,51 +1,104 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { pickupApi } from "../api/api";
 import AlertMessage from "../components/AlertMessage";
+import ConfirmModal from "../components/ConfirmModal";
 import MapView from "../components/MapView";
 import StatusBadge from "../components/StatusBadge";
+import { useSocket } from "../context/useSocket";
 import { formatDateTime } from "../utils/dateFormat";
 import { buildPickupMarkers } from "../utils/locationHelpers";
 
 export default function VolunteerDashboard() {
+  const { subscribeUpdates } = useSocket();
   const [tasks, setTasks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [busyId, setBusyId] = useState(null);
+  const [confirmDeclineTask, setConfirmDeclineTask] = useState(null);
+  const abortControllerRef = useRef(null);
 
-  const loadTasks = useCallback(async () => {
-    setError("");
-    setLoading(true);
+  const loadTasks = useCallback(async ({ silent = false } = {}) => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    if (!silent) {
+      setError("");
+      setLoading(true);
+    }
     try {
-      const data = await pickupApi.getVolunteerPickups();
+      const data = await pickupApi.getVolunteerPickups({ signal: controller.signal });
+      if (controller.signal.aborted) return;
       setTasks(data.pickups || []);
     } catch (err) {
-      setError(err.message || "Failed to load your assigned tasks");
+      if (err?.name === "AbortError" || controller.signal.aborted) {
+        return;
+      }
+      if (!silent) {
+        setError(err.message || "Failed to load your assigned tasks");
+      }
     } finally {
-      setLoading(false);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
     pickupApi
-      .getVolunteerPickups()
+      .getVolunteerPickups({ signal: controller.signal })
       .then((data) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setTasks(data.pickups || []);
         setError("");
       })
       .catch((err) => {
-        if (active) setError(err.message || "Failed to load your assigned tasks");
+        if (err?.name === "AbortError" || controller.signal.aborted) {
+          return;
+        }
+        setError(err.message || "Failed to load your assigned tasks");
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+          setLoading(false);
+        }
       });
 
     return () => {
-      active = false;
+      controller.abort();
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
     };
   }, []);
+
+  useEffect(() => {
+    let timerId = null;
+    const unsubscribe = subscribeUpdates(() => {
+      if (timerId) {
+        clearTimeout(timerId);
+      }
+      timerId = setTimeout(() => {
+        timerId = null;
+        loadTasks({ silent: true });
+      }, 300);
+    });
+
+    return () => {
+      if (timerId) {
+        clearTimeout(timerId);
+      }
+      unsubscribe();
+    };
+  }, [subscribeUpdates, loadTasks]);
 
   async function runAction(taskId, actionFn, successMessage) {
     setError("");
@@ -190,13 +243,7 @@ export default function VolunteerDashboard() {
                         type="button"
                         className="btn btn-danger btn-sm"
                         disabled={isBusy}
-                        onClick={() =>
-                          runAction(
-                            task._id,
-                            pickupApi.declineTask,
-                            "Task declined and returned to Pending."
-                          )
-                        }
+                        onClick={() => setConfirmDeclineTask(task)}
                       >
                         {isBusy ? "Working..." : "Decline Task"}
                       </button>
@@ -246,6 +293,34 @@ export default function VolunteerDashboard() {
           </div>
         )}
       </section>
+
+      <ConfirmModal
+        open={Boolean(confirmDeclineTask)}
+        title="Decline pickup task"
+        message={
+          confirmDeclineTask
+            ? `Decline pickup task for "${
+                confirmDeclineTask.food?.foodName || "this food item"
+              }"? It will return to Pending for admin reassignment.`
+            : ""
+        }
+        confirmLabel="Decline Task"
+        cancelLabel="Keep Task"
+        confirming={Boolean(
+          confirmDeclineTask && busyId === confirmDeclineTask._id
+        )}
+        onConfirm={async () => {
+          if (!confirmDeclineTask) return;
+          const taskId = confirmDeclineTask._id;
+          await runAction(
+            taskId,
+            pickupApi.declineTask,
+            "Task declined and returned to Pending."
+          );
+          setConfirmDeclineTask(null);
+        }}
+        onClose={() => setConfirmDeclineTask(null)}
+      />
     </main>
   );
 }

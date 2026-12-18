@@ -1,3 +1,4 @@
+const http = require("http");
 const express = require("express");
 const cors = require("cors");
 const mongoose = require("mongoose");
@@ -5,10 +6,15 @@ require("dotenv").config();
 
 const { seedAdminUser } = require("./utils/seedAdmin");
 const { startExpiryScheduler } = require("./utils/expirySweep");
+const {
+  getAllowedOrigins,
+  attachSocketServer,
+  closeSocketServer
+} = require("./utils/socket");
 
 const app = express();
 
-app.use(cors());
+app.use(cors({ origin: getAllowedOrigins(), credentials: true }));
 app.use(express.json());
 
 // Health check
@@ -21,6 +27,7 @@ app.use("/api/auth", require("./routes/authRoutes"));
 app.use("/api/donations", require("./routes/donationRoutes"));
 app.use("/api/pickups", require("./routes/pickupRoutes"));
 app.use("/api/admin", require("./routes/adminRoutes"));
+app.use("/api/notifications", require("./routes/notificationRoutes"));
 
 // 404 handler for unknown API routes
 app.use("/api", (req, res) => {
@@ -68,8 +75,10 @@ async function startServer() {
     }
 
     const expiryTask = startExpiryScheduler();
+    const httpServer = http.createServer(app);
+    attachSocketServer(httpServer);
 
-    const server = app.listen(PORT, () => {
+    httpServer.listen(PORT, () => {
       console.log(`Server running on port ${PORT}`);
     });
 
@@ -83,8 +92,10 @@ async function startServer() {
         expiryTask.stop();
       }
 
+      await closeSocketServer();
+
       await new Promise((resolve) => {
-        server.close(() => resolve());
+        httpServer.close(() => resolve());
       });
 
       if (mongoose.connection.readyState !== 0) {

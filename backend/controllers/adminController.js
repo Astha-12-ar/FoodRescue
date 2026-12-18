@@ -9,6 +9,7 @@ const {
   expireFoodAndCancelOpenPickups,
   formatUserResponse
 } = require("../utils/statusHelpers");
+const { notifyAndEmit } = require("../utils/notifications");
 
 exports.getNgos = async (req, res) => {
   const ngos = await User.find({ role: "ngo" })
@@ -31,6 +32,13 @@ exports.approveNgo = async (req, res) => {
 
   ngo.isApproved = true;
   await ngo.save();
+
+  await notifyAndEmit({
+    userIds: [ngo._id],
+    type: "ngo_approved",
+    status: "Approved",
+    message: "Your NGO account has been approved by an administrator."
+  });
 
   res.json({
     message: "NGO approved successfully",
@@ -116,6 +124,15 @@ exports.assignVolunteer = async (req, res) => {
 
   const updated = await populateAdminPickupQuery(Pickup.findById(pickup._id));
 
+  await notifyAndEmit({
+    userIds: [pickup.donor, pickup.ngo, volunteer._id],
+    type: "pickup_assigned",
+    status: "Assigned",
+    message: `Volunteer assigned for "${food.foodName}"`,
+    relatedPickup: pickup._id,
+    relatedDonation: food._id
+  });
+
   res.json({ message: "Volunteer assigned", pickup: updated });
 };
 
@@ -141,11 +158,25 @@ exports.rejectPickup = async (req, res) => {
 
   const food = await FoodDonation.findById(pickup.food);
   if (food && food.status === "Reserved") {
-    food.status = isExpiredDate(food.expiresAt) ? "Expired" : "Available";
-    await food.save();
+    if (isExpiredDate(food.expiresAt)) {
+      await expireFoodAndCancelOpenPickups(food);
+    } else {
+      food.status = "Available";
+      await food.save();
+    }
   }
 
   const updated = await populateAdminPickupQuery(Pickup.findById(pickup._id));
+
+  await notifyAndEmit({
+    userIds: [pickup.donor, pickup.ngo, pickup.volunteer],
+    roleRooms: ["role:ngo"],
+    type: "pickup_rejected",
+    status: "Rejected",
+    message: `Pickup request rejected for "${food?.foodName || "food donation"}"`,
+    relatedPickup: pickup._id,
+    relatedDonation: pickup.food
+  });
 
   res.json({ message: "Pickup request rejected", pickup: updated });
 };

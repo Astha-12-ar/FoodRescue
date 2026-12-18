@@ -1,14 +1,16 @@
 const cron = require("node-cron");
 const FoodDonation = require("../models/FoodDonation");
 const { expireFoodAndCancelOpenPickups } = require("./statusHelpers");
+const { notifyAndEmit } = require("./notifications");
 
 const DEFAULT_EXPIRY_SWEEP_CRON = "*/5 * * * *";
+const EXPIRY_WARNING_WINDOW_MS = 60 * 60 * 1000;
 
 let isSweeping = false;
 
 async function sweepExpiredDonations(now = new Date()) {
   if (isSweeping) {
-    return { skipped: true, processed: 0, failed: 0 };
+    return { skipped: true, processed: 0, failed: 0, warned: 0 };
   }
 
   isSweeping = true;
@@ -34,7 +36,40 @@ async function sweepExpiredDonations(now = new Date()) {
       }
     }
 
-    return { skipped: false, processed, failed };
+    let warned = 0;
+    const warningCutoff = new Date(now.getTime() + EXPIRY_WARNING_WINDOW_MS);
+    const expiringSoon = await FoodDonation.find({
+      status: { $in: ["Available", "Reserved"] },
+      expiresAt: { $gt: now, $lte: warningCutoff },
+      expiryWarningSent: { $ne: true }
+    });
+
+    for (const donation of expiringSoon) {
+      try {
+        const claimed = await FoodDonation.findOneAndUpdate(
+          { _id: donation._id, expiryWarningSent: { $ne: true } },
+          { $set: { expiryWarningSent: true } },
+          { returnDocument: "after" }
+        );
+        if (!claimed) continue;
+
+        await notifyAndEmit({
+          userIds: [claimed.donor],
+          type: "donation_expiring_soon",
+          status: claimed.status,
+          message: `Your donation "${claimed.foodName}" expires within 1 hour`,
+          relatedDonation: claimed._id
+        });
+        warned += 1;
+      } catch (err) {
+        console.error(
+          `Expiry warning failed for donation ${donation._id}:`,
+          err
+        );
+      }
+    }
+
+    return { skipped: false, processed, failed, warned };
   } finally {
     isSweeping = false;
   }

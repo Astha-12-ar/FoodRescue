@@ -1,6 +1,10 @@
 const API_BASE_URL =
   import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
+export function getSocketUrl() {
+  return API_BASE_URL.replace(/\/api\/?$/, "");
+}
+
 const TOKEN_KEY = "foodrescue_token";
 
 export function getStoredToken() {
@@ -85,8 +89,8 @@ export const donationApi = {
       body: JSON.stringify(payload)
     });
   },
-  getMine() {
-    return request("/donations/mine");
+  getMine(requestOptions = {}) {
+    return request("/donations/mine", requestOptions);
   },
   update(id, payload) {
     return request(`/donations/${id}`, {
@@ -135,8 +139,8 @@ export const pickupApi = {
       method: "PATCH"
     });
   },
-  getVolunteerPickups() {
-    return request("/pickups/volunteer");
+  getVolunteerPickups(requestOptions = {}) {
+    return request("/pickups/volunteer", requestOptions);
   },
   acceptTask(id) {
     return request(`/pickups/${id}/accept`, {
@@ -161,22 +165,22 @@ export const pickupApi = {
 };
 
 export const adminApi = {
-  getNgos() {
-    return request("/admin/ngos");
+  getNgos(requestOptions = {}) {
+    return request("/admin/ngos", requestOptions);
   },
   approveNgo(id) {
     return request(`/admin/ngos/${id}/approve`, {
       method: "PATCH"
     });
   },
-  getVolunteers() {
-    return request("/admin/volunteers");
+  getVolunteers(requestOptions = {}) {
+    return request("/admin/volunteers", requestOptions);
   },
-  getDonations() {
-    return request("/admin/donations");
+  getDonations(requestOptions = {}) {
+    return request("/admin/donations", requestOptions);
   },
-  getPickups() {
-    return request("/admin/pickups");
+  getPickups(requestOptions = {}) {
+    return request("/admin/pickups", requestOptions);
   },
   assignVolunteer(pickupId, volunteerId) {
     return request(`/admin/pickups/${pickupId}/assign`, {
@@ -186,6 +190,26 @@ export const adminApi = {
   },
   rejectPickup(pickupId) {
     return request(`/admin/pickups/${pickupId}/reject`, {
+      method: "PATCH"
+    });
+  }
+};
+
+export const notificationApi = {
+  getAll({ page = 1, limit = 20 } = {}) {
+    const params = new URLSearchParams({
+      page: String(page),
+      limit: String(limit)
+    });
+    return request(`/notifications?${params.toString()}`);
+  },
+  markRead(id) {
+    return request(`/notifications/${id}/read`, {
+      method: "PATCH"
+    });
+  },
+  markAllRead() {
+    return request("/notifications/read-all", {
       method: "PATCH"
     });
   }

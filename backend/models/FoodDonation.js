@@ -50,6 +50,10 @@ const foodDonationSchema = new mongoose.Schema(
     location: {
       type: geoPointSchema,
       default: undefined
+    },
+    expiryWarningSent: {
+      type: Boolean,
+      default: false
     }
   },
   { timestamps: true }

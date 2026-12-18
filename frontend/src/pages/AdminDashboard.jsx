@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { adminApi } from "../api/api";
 import AlertMessage from "../components/AlertMessage";
+import ConfirmModal from "../components/ConfirmModal";
 import MapView from "../components/MapView";
 import StatusBadge from "../components/StatusBadge";
+import { useSocket } from "../context/useSocket";
 import { formatDateTime } from "../utils/dateFormat";
 import { buildPickupMarkers } from "../utils/locationHelpers";
 
 const REJECTABLE_STATUSES = ["Pending", "Assigned", "Accepted"];
 
 export default function AdminDashboard() {
+  const { subscribeUpdates } = useSocket();
   const [activeTab, setActiveTab] = useState("pickups");
   const [ngos, setNgos] = useState([]);
   const [volunteers, setVolunteers] = useState([]);
@@ -19,38 +22,58 @@ export default function AdminDashboard() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [busyId, setBusyId] = useState(null);
+  const [confirmRejectPickup, setConfirmRejectPickup] = useState(null);
+  const abortControllerRef = useRef(null);
 
-  const loadData = useCallback(async () => {
-    setError("");
-    setLoading(true);
+  const loadData = useCallback(async ({ silent = false } = {}) => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    if (!silent) {
+      setError("");
+      setLoading(true);
+    }
     try {
       const [ngoData, volunteerData, pickupData, donationData] = await Promise.all([
-        adminApi.getNgos(),
-        adminApi.getVolunteers(),
-        adminApi.getPickups(),
-        adminApi.getDonations()
+        adminApi.getNgos({ signal: controller.signal }),
+        adminApi.getVolunteers({ signal: controller.signal }),
+        adminApi.getPickups({ signal: controller.signal }),
+        adminApi.getDonations({ signal: controller.signal })
       ]);
+      if (controller.signal.aborted) return;
       setNgos(ngoData.ngos || []);
       setVolunteers(volunteerData.volunteers || []);
       setPickups(pickupData.pickups || []);
       setDonations(donationData.donations || []);
     } catch (err) {
-      setError(err.message || "Failed to load admin data");
+      if (err?.name === "AbortError" || controller.signal.aborted) {
+        return;
+      }
+      if (!silent) {
+        setError(err.message || "Failed to load admin data");
+      }
     } finally {
-      setLoading(false);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
     Promise.all([
-      adminApi.getNgos(),
-      adminApi.getVolunteers(),
-      adminApi.getPickups(),
-      adminApi.getDonations()
+      adminApi.getNgos({ signal: controller.signal }),
+      adminApi.getVolunteers({ signal: controller.signal }),
+      adminApi.getPickups({ signal: controller.signal }),
+      adminApi.getDonations({ signal: controller.signal })
     ])
       .then(([ngoData, volunteerData, pickupData, donationData]) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setNgos(ngoData.ngos || []);
         setVolunteers(volunteerData.volunteers || []);
         setPickups(pickupData.pickups || []);
@@ -58,16 +81,46 @@ export default function AdminDashboard() {
         setError("");
       })
       .catch((err) => {
-        if (active) setError(err.message || "Failed to load admin data");
+        if (err?.name === "AbortError" || controller.signal.aborted) {
+          return;
+        }
+        setError(err.message || "Failed to load admin data");
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+          setLoading(false);
+        }
       });
 
     return () => {
-      active = false;
+      controller.abort();
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
     };
   }, []);
+
+  useEffect(() => {
+    let timerId = null;
+    const unsubscribe = subscribeUpdates(() => {
+      if (timerId) {
+        clearTimeout(timerId);
+      }
+      timerId = setTimeout(() => {
+        timerId = null;
+        loadData({ silent: true });
+      }, 300);
+    });
+
+    return () => {
+      if (timerId) {
+        clearTimeout(timerId);
+      }
+      unsubscribe();
+    };
+  }, [subscribeUpdates, loadData]);
 
   async function handleApproveNgo(id) {
     setError("");
@@ -231,6 +284,12 @@ export default function AdminDashboard() {
                         <dt>Food expires</dt>
                         <dd>{formatDateTime(pickup.food?.expiresAt)}</dd>
                       </div>
+                      {pickup.status === "Cancelled" && pickup.cancellationReason && (
+                        <div>
+                          <dt>Cancellation reason</dt>
+                          <dd>{pickup.cancellationReason}</dd>
+                        </div>
+                      )}
                     </dl>
 
                     {(() => {
@@ -306,7 +365,7 @@ export default function AdminDashboard() {
                           <button
                             type="button"
                             className="btn btn-danger btn-sm"
-                            onClick={() => handleRejectPickup(pickup._id)}
+                            onClick={() => setConfirmRejectPickup(pickup)}
                             disabled={busyId === pickup._id}
                           >
                             {busyId === pickup._id ? "Rejecting..." : "Reject"}
@@ -411,6 +470,30 @@ export default function AdminDashboard() {
           )}
         </section>
       )}
+
+      <ConfirmModal
+        open={Boolean(confirmRejectPickup)}
+        title="Reject pickup request"
+        message={
+          confirmRejectPickup
+            ? `Reject the pickup request for "${
+                confirmRejectPickup.food?.foodName || "this food item"
+              }"?`
+            : ""
+        }
+        confirmLabel="Reject Pickup"
+        cancelLabel="Keep Request"
+        confirming={Boolean(
+          confirmRejectPickup && busyId === confirmRejectPickup._id
+        )}
+        onConfirm={async () => {
+          if (!confirmRejectPickup) return;
+          const pickupId = confirmRejectPickup._id;
+          await handleRejectPickup(pickupId);
+          setConfirmRejectPickup(null);
+        }}
+        onClose={() => setConfirmRejectPickup(null)}
+      />
     </main>
   );
 }

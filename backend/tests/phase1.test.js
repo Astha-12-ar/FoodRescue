@@ -198,7 +198,7 @@ describe("Phase 1: Expiry sweep scheduler", () => {
 
     try {
       const result = await sweepExpiredDonations(new Date());
-      expect(result).toEqual({ skipped: false, processed: 1, failed: 1 });
+      expect(result).toMatchObject({ skipped: false, processed: 1, failed: 1 });
       expect((await FoodDonation.findById(first._id)).status).toBe("Available");
       expect((await FoodDonation.findById(second._id)).status).toBe("Expired");
       expect(errorSpy).toHaveBeenCalled();
@@ -238,19 +238,36 @@ describe("Phase 1: Expiry sweep scheduler", () => {
         return originalFind(...args);
       });
 
+    let firstRun;
     try {
-      const firstRun = sweepExpiredDonations(new Date());
+      firstRun = sweepExpiredDonations(new Date());
       const secondRunResult = await sweepExpiredDonations(new Date());
-      expect(secondRunResult).toEqual({ skipped: true, processed: 0, failed: 0 });
+      expect(secondRunResult).toMatchObject({
+        skipped: true,
+        processed: 0,
+        failed: 0
+      });
 
       releaseFind();
       const firstRunResult = await firstRun;
-      expect(firstRunResult).toEqual({ skipped: false, processed: 1, failed: 0 });
+      expect(firstRunResult).toMatchObject({
+        skipped: false,
+        processed: 1,
+        failed: 0
+      });
       expect((await FoodDonation.findById(expired._id)).status).toBe("Expired");
 
       const thirdRunResult = await sweepExpiredDonations(new Date());
-      expect(thirdRunResult).toEqual({ skipped: false, processed: 0, failed: 0 });
+      expect(thirdRunResult).toMatchObject({
+        skipped: false,
+        processed: 0,
+        failed: 0
+      });
     } finally {
+      releaseFind();
+      if (firstRun) {
+        await firstRun;
+      }
       findSpy.mockRestore();
     }
   });
