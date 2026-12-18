@@ -2,12 +2,13 @@ const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const User = require("../models/User");
 const { formatUserResponse } = require("../utils/statusHelpers");
+const { parseLocationInput } = require("../utils/location");
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PUBLIC_ROLES = ["donor", "ngo", "volunteer"];
 
 exports.register = async (req, res) => {
-  const { name, email, password, role, phone, address } = req.body || {};
+  const { name, email, password, role, phone, address, location } = req.body || {};
 
   if (typeof name !== "string" || !name.trim()) {
     return res.status(400).json({ message: "Name is required" });
@@ -28,6 +29,11 @@ exports.register = async (req, res) => {
     return res.status(400).json({ message: "Address must be a text value" });
   }
 
+  const locationResult = parseLocationInput(location);
+  if (locationResult.error) {
+    return res.status(400).json({ message: locationResult.error });
+  }
+
   const normalizedEmail = email.trim().toLowerCase();
   if (await User.findOne({ email: normalizedEmail })) {
     return res.status(409).json({ message: "Email already registered" });
@@ -41,7 +47,8 @@ exports.register = async (req, res) => {
     role,
     phone: phone ? phone.trim() : "",
     address: address ? address.trim() : "",
-    isApproved: role !== "ngo"
+    isApproved: role !== "ngo",
+    ...(locationResult.value ? { location: locationResult.value } : {})
   });
 
   const message =
@@ -81,4 +88,33 @@ exports.getMe = async (req, res) => {
     return res.status(404).json({ message: "User not found" });
   }
   res.json({ user: formatUserResponse(user) });
+};
+
+exports.updateMyLocation = async (req, res) => {
+  const { location } = req.body || {};
+  if (location === undefined) {
+    return res.status(400).json({ message: "Location payload is required" });
+  }
+
+  const locationResult = parseLocationInput(location);
+  if (locationResult.error) {
+    return res.status(400).json({ message: locationResult.error });
+  }
+
+  const update = locationResult.value
+    ? { $set: { location: locationResult.value } }
+    : { $unset: { location: 1 } };
+
+  const user = await User.findByIdAndUpdate(req.user.id, update, {
+    returnDocument: "after"
+  }).select("-passwordHash");
+
+  if (!user) {
+    return res.status(404).json({ message: "User not found" });
+  }
+
+  res.json({
+    message: locationResult.value ? "Location updated" : "Location cleared",
+    user: formatUserResponse(user)
+  });
 };

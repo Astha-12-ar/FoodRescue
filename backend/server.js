@@ -4,6 +4,7 @@ const mongoose = require("mongoose");
 require("dotenv").config();
 
 const { seedAdminUser } = require("./utils/seedAdmin");
+const { startExpiryScheduler } = require("./utils/expirySweep");
 
 const app = express();
 
@@ -38,21 +39,25 @@ app.use((err, req, res, next) => {
   if (err.code === 11000) {
     return res.status(409).json({ message: "Duplicate record already exists" });
   }
-  res.status(err.status || 500).json({
-    message: err.message || "Internal server error"
-  });
+  const status = err.status || 500;
+  const isDev = process.env.NODE_ENV === "development";
+  const message =
+    status >= 500 && !isDev
+      ? "Internal server error"
+      : err.message || "Internal server error";
+  res.status(status).json({ message });
 });
 
 const PORT = process.env.PORT || 5000;
 
-if (!process.env.MONGO_URI || !process.env.JWT_SECRET) {
-  console.error("Missing required environment variables: MONGO_URI and JWT_SECRET");
-  process.exit(1);
-}
+async function startServer() {
+  if (!process.env.MONGO_URI || !process.env.JWT_SECRET) {
+    console.error("Missing required environment variables: MONGO_URI and JWT_SECRET");
+    process.exit(1);
+  }
 
-mongoose
-  .connect(process.env.MONGO_URI, { dbName: "foodrescue" })
-  .then(async () => {
+  try {
+    await mongoose.connect(process.env.MONGO_URI, { dbName: "foodrescue" });
     console.log("MongoDB Connected Successfully");
 
     const seedResult = await seedAdminUser();
@@ -62,11 +67,53 @@ mongoose
       console.warn(`Admin seed skipped: ${seedResult.reason}`);
     }
 
-    app.listen(PORT, () => {
+    const expiryTask = startExpiryScheduler();
+
+    const server = app.listen(PORT, () => {
       console.log(`Server running on port ${PORT}`);
     });
-  })
-  .catch((err) => {
+
+    let shuttingDown = false;
+    async function shutdown(signal) {
+      if (shuttingDown) return;
+      shuttingDown = true;
+      console.log(`Received ${signal}, shutting down...`);
+
+      if (expiryTask && typeof expiryTask.stop === "function") {
+        expiryTask.stop();
+      }
+
+      await new Promise((resolve) => {
+        server.close(() => resolve());
+      });
+
+      if (mongoose.connection.readyState !== 0) {
+        await mongoose.disconnect();
+      }
+      process.exit(0);
+    }
+
+    process.once("SIGINT", () => {
+      shutdown("SIGINT").catch((err) => {
+        console.error("Shutdown error:", err);
+        process.exit(1);
+      });
+    });
+
+    process.once("SIGTERM", () => {
+      shutdown("SIGTERM").catch((err) => {
+        console.error("Shutdown error:", err);
+        process.exit(1);
+      });
+    });
+  } catch (err) {
     console.error("MongoDB Error:", err.message);
     process.exit(1);
-  });
+  }
+}
+
+if (require.main === module) {
+  startServer();
+}
+
+module.exports = app;

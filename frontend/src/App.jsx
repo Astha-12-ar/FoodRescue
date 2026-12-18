@@ -1,6 +1,6 @@
 import { BrowserRouter, Link, Navigate, Route, Routes } from "react-router-dom";
 import Navbar from "./components/Navbar";
-import ProtectedRoute from "./components/ProtectedRoute";
+import ProtectedRoute, { SessionErrorScreen } from "./components/ProtectedRoute";
 import { AuthProvider } from "./context/AuthContext";
 import { getDashboardPath } from "./context/authHelpers";
 import { useAuth } from "./context/useAuth";
@@ -12,7 +12,7 @@ import RegisterPage from "./pages/RegisterPage";
 import VolunteerDashboard from "./pages/VolunteerDashboard";
 
 function HomePage() {
-  const { user, loading } = useAuth();
+  const { user, loading, sessionError, refreshUser, logout } = useAuth();
 
   if (loading) {
     return (
@@ -21,6 +21,16 @@ function HomePage() {
           Loading FoodRescue...
         </p>
       </main>
+    );
+  }
+
+  if (sessionError) {
+    return (
+      <SessionErrorScreen
+        message={sessionError}
+        onRetry={refreshUser}
+        onLogout={logout}
+      />
     );
   }
 

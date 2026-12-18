@@ -4,7 +4,8 @@ const {
   getMyDonations,
   updateDonation,
   cancelDonation,
-  getAvailableDonations
+  getAvailableDonations,
+  getNearbyDonations
 } = require("../controllers/donationController");
 const {
   protect,
@@ -23,6 +24,14 @@ router.get(
   authorizeRoles("ngo"),
   requireApprovedNgo,
   getAvailableDonations
+);
+
+router.get(
+  "/nearby",
+  protect,
+  authorizeRoles("ngo"),
+  requireApprovedNgo,
+  getNearbyDonations
 );
 
 module.exports = router;

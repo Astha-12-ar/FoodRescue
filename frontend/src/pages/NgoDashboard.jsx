@@ -1,27 +1,61 @@
-import { useCallback, useEffect, useState } from "react";
-import { donationApi, pickupApi } from "../api/api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { authApi, donationApi, pickupApi } from "../api/api";
 import AlertMessage from "../components/AlertMessage";
+import LocationPickerFields from "../components/LocationPickerFields";
 import StatusBadge from "../components/StatusBadge";
 import { useAuth } from "../context/useAuth";
 import { formatDateTime } from "../utils/dateFormat";
+import {
+  buildGeoJsonPoint,
+  extractLatLng,
+  formatCoordinates
+} from "../utils/locationHelpers";
 
 const CANCELLABLE_PICKUP_STATUSES = ["Pending", "Assigned", "Accepted"];
+const DISTANCE_OPTIONS = [
+  { value: 5000, label: "Within 5 km" },
+  { value: 10000, label: "Within 10 km" },
+  { value: 25000, label: "Within 25 km" },
+  { value: 50000, label: "Within 50 km" }
+];
+const PRIORITY_BADGE_CLASSES = {
+  High: "badge-danger",
+  Medium: "badge-warning",
+  Low: "badge-muted"
+};
 
 export default function NgoDashboard() {
   const { user, refreshUser } = useAuth();
+  const isApproved = user?.isApproved;
+  const ngoLocation = user?.location;
   const [availableDonations, setAvailableDonations] = useState([]);
   const [pickups, setPickups] = useState([]);
+  const [maxDistance, setMaxDistance] = useState(10000);
+  const [hasNgoLocation, setHasNgoLocation] = useState(() =>
+    Boolean(ngoLocation?.coordinates)
+  );
+  const [editedLocationForm, setEditedLocationForm] = useState(null);
+  const [savingLocation, setSavingLocation] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [busyId, setBusyId] = useState(null);
+  const abortControllerRef = useRef(null);
+
+  const locationForm = editedLocationForm ?? extractLatLng(ngoLocation);
 
   const loadData = useCallback(
-    async ({ preserveError = false } = {}) => {
-      if (!user?.isApproved) {
+    async ({ preserveError = false, distance = maxDistance } = {}) => {
+      if (isApproved !== true) {
         setLoading(false);
         return;
       }
+
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
 
       if (!preserveError) {
         setError("");
@@ -29,55 +63,80 @@ export default function NgoDashboard() {
       setLoading(true);
       try {
         const [availData, pickupData] = await Promise.all([
-          donationApi.getAvailable(),
-          pickupApi.getNgoPickups()
+          donationApi.getNearby({ maxDistance: distance }, { signal: controller.signal }),
+          pickupApi.getNgoPickups({ signal: controller.signal })
         ]);
+        if (controller.signal.aborted) return;
         setAvailableDonations(availData.donations || []);
+        setHasNgoLocation(
+          availData.meta?.hasNgoLocation ?? Boolean(ngoLocation?.coordinates)
+        );
         setPickups(pickupData.pickups || []);
       } catch (err) {
+        if (err?.name === "AbortError" || controller.signal.aborted) {
+          return;
+        }
         if (!preserveError) {
           setError(err.message || "Failed to load NGO dashboard data");
         }
       } finally {
-        setLoading(false);
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+          setLoading(false);
+        }
       }
     },
-    [user?.isApproved]
+    [isApproved, ngoLocation, maxDistance]
   );
 
   useEffect(() => {
-    let active = true;
-    if (!user?.isApproved) {
+    if (isApproved !== true) {
       return undefined;
     }
 
-    Promise.all([donationApi.getAvailable(), pickupApi.getNgoPickups()])
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    Promise.all([
+      donationApi.getNearby({ maxDistance: 10000 }, { signal: controller.signal }),
+      pickupApi.getNgoPickups({ signal: controller.signal })
+    ])
       .then(([availData, pickupData]) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setAvailableDonations(availData.donations || []);
+        setHasNgoLocation(Boolean(availData.meta?.hasNgoLocation));
         setPickups(pickupData.pickups || []);
         setError("");
       })
       .catch((err) => {
-        if (active) setError(err.message || "Failed to load NGO dashboard data");
+        if (err?.name === "AbortError" || controller.signal.aborted) {
+          return;
+        }
+        setError(err.message || "Failed to load NGO dashboard data");
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+          setLoading(false);
+        }
       });
 
     return () => {
-      active = false;
+      controller.abort();
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
     };
-  }, [user?.isApproved]);
+  }, [isApproved]);
 
   async function handleRefreshStatus() {
     setError("");
     setSuccess("");
     try {
       const updatedUser = await refreshUser();
-      if (updatedUser?.isApproved) {
+      if (updatedUser?.isApproved === true) {
         setSuccess("Your NGO account has been approved!");
-      } else {
+      } else if (updatedUser?.isApproved === false) {
         setError("Your NGO account is still pending admin approval.");
       }
     } catch (err) {
@@ -131,7 +190,35 @@ export default function NgoDashboard() {
     }
   }
 
-  if (!user?.isApproved) {
+  async function handleSaveLocation(event) {
+    event.preventDefault();
+    setError("");
+    setSuccess("");
+
+    const locationResult = buildGeoJsonPoint(
+      locationForm.latitude,
+      locationForm.longitude
+    );
+    if (locationResult.error) {
+      setError(locationResult.error);
+      return;
+    }
+
+    setSavingLocation(true);
+    try {
+      const data = await authApi.updateLocation(locationResult.location);
+      setEditedLocationForm(null);
+      await refreshUser();
+      setSuccess(data.message || "NGO location updated.");
+      await loadData();
+    } catch (err) {
+      setError(err.message || "Could not update NGO location");
+    } finally {
+      setSavingLocation(false);
+    }
+  }
+
+  if (user?.isApproved === false) {
     return (
       <main className="container page-section">
         <section className="card pending-card">
@@ -154,6 +241,16 @@ export default function NgoDashboard() {
             Check Approval Status
           </button>
         </section>
+      </main>
+    );
+  }
+
+  if (user?.isApproved !== true) {
+    return (
+      <main className="container page-section">
+        <p className="loading-state" role="status">
+          Verifying NGO account status...
+        </p>
       </main>
     );
   }
@@ -184,9 +281,75 @@ export default function NgoDashboard() {
         onDismiss={() => setSuccess("")}
       />
 
+      <section className="card location-panel" aria-labelledby="ngo-location-heading">
+        <div className="location-panel-header">
+          <div>
+            <h2 id="ngo-location-heading">Organization Location</h2>
+            <p className="muted-text">
+              {hasNgoLocation
+                ? `Saved coordinates: ${formatCoordinates(user?.location)}`
+                : "Set your NGO coordinates to match nearby food donations by distance."}
+            </p>
+          </div>
+        </div>
+
+        <form onSubmit={handleSaveLocation} className="form-stack">
+          <LocationPickerFields
+            idPrefix="ngo-profile"
+            label="NGO coordinates"
+            latitude={locationForm.latitude}
+            longitude={locationForm.longitude}
+            disabled={savingLocation}
+            onChange={setEditedLocationForm}
+          />
+          <div className="button-group">
+            <button
+              type="submit"
+              className="btn btn-primary btn-sm"
+              disabled={savingLocation}
+            >
+              {savingLocation ? "Saving..." : "Save Location"}
+            </button>
+          </div>
+        </form>
+      </section>
+
       <div className="dashboard-layout">
         <section className="card" aria-labelledby="available-food-heading">
-          <h2 id="available-food-heading">Available Food Donations</h2>
+          <div className="section-header-row">
+            <h2 id="available-food-heading">
+              {hasNgoLocation ? "Nearby Available Donations" : "Available Food Donations"}
+            </h2>
+            {hasNgoLocation && (
+              <div className="distance-filter">
+                <label htmlFor="ngo-max-distance" className="visually-hidden">
+                  Maximum distance
+                </label>
+                <select
+                  id="ngo-max-distance"
+                  value={maxDistance}
+                  onChange={(e) => {
+                    const nextDistance = Number(e.target.value);
+                    setMaxDistance(nextDistance);
+                    loadData({ distance: nextDistance });
+                  }}
+                  disabled={loading}
+                >
+                  {DISTANCE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+
+          {!hasNgoLocation && (
+            <p className="hint location-fallback-note">
+              Showing priority-only order because your NGO location is not set yet.
+            </p>
+          )}
 
           {loading ? (
             <p className="loading-state" role="status">
@@ -194,8 +357,16 @@ export default function NgoDashboard() {
             </p>
           ) : availableDonations.length === 0 ? (
             <div className="empty-state">
-              <p>No unexpired food donations are currently available.</p>
-              <p className="muted-text">Check back soon or click Refresh.</p>
+              <p>
+                {hasNgoLocation
+                  ? `No unexpired food donations found within ${maxDistance / 1000} km.`
+                  : "No unexpired food donations are currently available."}
+              </p>
+              <p className="muted-text">
+                {hasNgoLocation
+                  ? "Try increasing the distance radius or click Refresh."
+                  : "Check back soon or click Refresh."}
+              </p>
             </div>
           ) : (
             <div className="item-list">
@@ -203,7 +374,18 @@ export default function NgoDashboard() {
                 <article key={donation._id} className="item-card">
                   <div className="item-header">
                     <h3>{donation.foodName}</h3>
-                    <StatusBadge status={donation.status} />
+                    <div className="badge-group">
+                      {donation.priorityLevel && (
+                        <span
+                          className={`badge ${
+                            PRIORITY_BADGE_CLASSES[donation.priorityLevel] || "badge-muted"
+                          }`}
+                        >
+                          {donation.priorityLevel} Priority
+                        </span>
+                      )}
+                      <StatusBadge status={donation.status} />
+                    </div>
                   </div>
                   <dl className="item-details">
                     <div>
@@ -227,6 +409,12 @@ export default function NgoDashboard() {
                       <dt>Expires</dt>
                       <dd>{formatDateTime(donation.expiresAt)}</dd>
                     </div>
+                    {typeof donation.distanceKm === "number" && (
+                      <div>
+                        <dt>Distance</dt>
+                        <dd>{donation.distanceKm} km away</dd>
+                      </div>
+                    )}
                   </dl>
                   <button
                     type="button"

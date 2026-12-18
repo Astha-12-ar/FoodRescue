@@ -22,9 +22,11 @@ export function AuthProvider({ children }) {
     }
   });
   const [loading, setLoading] = useState(() => Boolean(getStoredToken()));
+  const [sessionError, setSessionError] = useState("");
 
   const saveSession = useCallback((token, nextUser) => {
     setStoredToken(token);
+    setSessionError("");
     if (nextUser) {
       localStorage.setItem(USER_KEY, JSON.stringify(toBasicUserInfo(nextUser)));
       setUser(nextUser);
@@ -46,6 +48,8 @@ export function AuthProvider({ children }) {
       return null;
     }
 
+    setLoading(true);
+    setSessionError("");
     try {
       const data = await authApi.getMe();
       localStorage.setItem(USER_KEY, JSON.stringify(toBasicUserInfo(data.user)));
@@ -56,7 +60,9 @@ export function AuthProvider({ children }) {
         saveSession(null, null);
         return null;
       }
-      throw err;
+      setUser(null);
+      setSessionError(err.message || "Unable to reach the server.");
+      return null;
     } finally {
       setLoading(false);
     }
@@ -71,6 +77,7 @@ export function AuthProvider({ children }) {
       .getMe()
       .then((data) => {
         if (!active) return;
+        setSessionError("");
         localStorage.setItem(USER_KEY, JSON.stringify(toBasicUserInfo(data.user)));
         setUser(data.user);
       })
@@ -78,6 +85,9 @@ export function AuthProvider({ children }) {
         if (!active) return;
         if (err.status === 401) {
           saveSession(null, null);
+        } else {
+          setUser(null);
+          setSessionError(err.message || "Unable to reach the server.");
         }
       })
       .finally(() => {
@@ -103,6 +113,7 @@ export function AuthProvider({ children }) {
       value={{
         user,
         loading,
+        sessionError,
         login,
         logout,
         refreshUser

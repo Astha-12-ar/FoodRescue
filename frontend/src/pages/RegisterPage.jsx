@@ -2,8 +2,10 @@ import { useState } from "react";
 import { Link, Navigate } from "react-router-dom";
 import { authApi } from "../api/api";
 import AlertMessage from "../components/AlertMessage";
+import LocationPickerFields from "../components/LocationPickerFields";
 import { getDashboardPath } from "../context/authHelpers";
 import { useAuth } from "../context/useAuth";
+import { buildGeoJsonPoint } from "../utils/locationHelpers";
 
 const ROLE_OPTIONS = [
   { value: "donor", label: "Donor (share surplus food)" },
@@ -20,7 +22,9 @@ export default function RegisterPage() {
     password: "",
     role: "donor",
     phone: "",
-    address: ""
+    address: "",
+    latitude: "",
+    longitude: ""
   });
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -45,6 +49,12 @@ export default function RegisterPage() {
       return;
     }
 
+    const locationResult = buildGeoJsonPoint(form.latitude, form.longitude);
+    if (locationResult.error) {
+      setError(locationResult.error);
+      return;
+    }
+
     setSubmitting(true);
     try {
       const data = await authApi.register({
@@ -53,7 +63,8 @@ export default function RegisterPage() {
         password: form.password,
         role: form.role,
         phone: form.phone.trim(),
-        address: form.address.trim()
+        address: form.address.trim(),
+        ...(locationResult.location ? { location: locationResult.location } : {})
       });
       setSuccess(data.message || "Registered successfully. You can now log in.");
       setForm({
@@ -62,7 +73,9 @@ export default function RegisterPage() {
         password: "",
         role: "donor",
         phone: "",
-        address: ""
+        address: "",
+        latitude: "",
+        longitude: ""
       });
     } catch (err) {
       setError(err.message || "Registration failed");
@@ -182,6 +195,17 @@ export default function RegisterPage() {
               onChange={(e) => updateField("address", e.target.value)}
             />
           </div>
+
+          <LocationPickerFields
+            idPrefix="reg"
+            label="Coordinates (optional, recommended for NGOs)"
+            latitude={form.latitude}
+            longitude={form.longitude}
+            disabled={submitting}
+            onChange={({ latitude, longitude }) =>
+              setForm((prev) => ({ ...prev, latitude, longitude }))
+            }
+          />
 
           <button type="submit" className="btn btn-primary" disabled={submitting}>
             {submitting ? "Creating account..." : "Create account"}

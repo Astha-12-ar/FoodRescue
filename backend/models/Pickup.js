@@ -38,6 +38,11 @@ const pickupSchema = new mongoose.Schema(
       enum: PICKUP_STATUSES,
       required: true,
       default: "Pending"
+    },
+    cancellationReason: {
+      type: String,
+      trim: true,
+      default: ""
     }
   },
   { timestamps: true }

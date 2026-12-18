@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { geoPointSchema } = require("../utils/location");
 
 const userSchema = new mongoose.Schema(
   {
@@ -37,9 +38,15 @@ const userSchema = new mongoose.Schema(
       type: Boolean,
       required: true,
       default: true
+    },
+    location: {
+      type: geoPointSchema,
+      default: undefined
     }
   },
   { timestamps: true }
 );
+
+userSchema.index({ location: "2dsphere" }, { sparse: true });
 
 module.exports = mongoose.model("User", userSchema);

@@ -32,7 +32,10 @@ async function request(path, options = {}) {
       ...options,
       headers
     });
-  } catch {
+  } catch (err) {
+    if (err?.name === "AbortError") {
+      throw err;
+    }
     throw new Error("Unable to reach the server. Please check that the API is running.");
   }
 
@@ -66,6 +69,12 @@ export const authApi = {
   },
   getMe() {
     return request("/auth/me");
+  },
+  updateLocation(location) {
+    return request("/auth/me/location", {
+      method: "PATCH",
+      body: JSON.stringify({ location })
+    });
   }
 };
 
@@ -92,6 +101,17 @@ export const donationApi = {
   },
   getAvailable() {
     return request("/donations/available");
+  },
+  getNearby({ maxDistance, limit } = {}, requestOptions = {}) {
+    const params = new URLSearchParams();
+    if (maxDistance !== undefined && maxDistance !== null && maxDistance !== "") {
+      params.set("maxDistance", String(maxDistance));
+    }
+    if (limit !== undefined && limit !== null && limit !== "") {
+      params.set("limit", String(limit));
+    }
+    const query = params.toString();
+    return request(`/donations/nearby${query ? `?${query}` : ""}`, requestOptions);
   }
 };
 
@@ -102,8 +122,8 @@ export const pickupApi = {
       body: JSON.stringify({ foodId })
     });
   },
-  getNgoPickups() {
-    return request("/pickups/ngo");
+  getNgoPickups(requestOptions = {}) {
+    return request("/pickups/ngo", requestOptions);
   },
   cancelNgoPickup(id) {
     return request(`/pickups/${id}/cancel`, {

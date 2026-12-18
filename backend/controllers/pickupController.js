@@ -4,7 +4,8 @@ const {
   isValidObjectId,
   isExpiredDate,
   canTransitionPickup,
-  syncExpiredDonations
+  syncExpiredDonations,
+  expireFoodAndCancelOpenPickups
 } = require("../utils/statusHelpers");
 
 function populatePickupQuery(query) {
@@ -169,8 +170,7 @@ exports.acceptVolunteerTask = async (req, res) => {
   }
 
   if (isExpiredDate(food.expiresAt)) {
-    food.status = "Expired";
-    await food.save();
+    await expireFoodAndCancelOpenPickups(food);
     return res.status(400).json({ message: "Expired food cannot be picked up" });
   }
 
@@ -233,8 +233,7 @@ exports.markPickedUp = async (req, res) => {
   }
 
   if (isExpiredDate(food.expiresAt)) {
-    food.status = "Expired";
-    await food.save();
+    await expireFoodAndCancelOpenPickups(food);
     return res.status(400).json({ message: "Expired food cannot be picked up" });
   }
 

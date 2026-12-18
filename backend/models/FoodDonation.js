@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { geoPointSchema } = require("../utils/location");
 
 const DONATION_STATUSES = [
   "Available",
@@ -45,6 +46,10 @@ const foodDonationSchema = new mongoose.Schema(
       enum: DONATION_STATUSES,
       required: true,
       default: "Available"
+    },
+    location: {
+      type: geoPointSchema,
+      default: undefined
     }
   },
   { timestamps: true }
@@ -52,6 +57,7 @@ const foodDonationSchema = new mongoose.Schema(
 
 foodDonationSchema.index({ status: 1, expiresAt: 1 });
 foodDonationSchema.index({ donor: 1, createdAt: -1 });
+foodDonationSchema.index({ location: "2dsphere" }, { sparse: true });
 
 foodDonationSchema.statics.STATUSES = DONATION_STATUSES;
 

@@ -1,5 +1,8 @@
 const mongoose = require("mongoose");
 const FoodDonation = require("../models/FoodDonation");
+const Pickup = require("../models/Pickup");
+
+const OPEN_PICKUP_STATUSES = ["Pending", "Assigned", "Accepted"];
 
 const PICKUP_TRANSITIONS = {
   Pending: ["Assigned", "Rejected", "Cancelled"],
@@ -32,6 +35,26 @@ async function syncExpiredDonations() {
   );
 }
 
+async function expireFoodAndCancelOpenPickups(food, reason = "Food expired") {
+  if (food.status !== "Expired") {
+    food.status = "Expired";
+    await food.save();
+  }
+
+  await Pickup.updateMany(
+    {
+      food: food._id,
+      status: { $in: OPEN_PICKUP_STATUSES }
+    },
+    {
+      $set: {
+        status: "Cancelled",
+        cancellationReason: reason
+      }
+    }
+  );
+}
+
 function formatUserResponse(user) {
   return {
     id: user._id.toString(),
@@ -40,7 +63,8 @@ function formatUserResponse(user) {
     role: user.role,
     phone: user.phone || "",
     address: user.address || "",
-    isApproved: Boolean(user.isApproved)
+    isApproved: Boolean(user.isApproved),
+    location: user.location?.coordinates ? user.location : null
   };
 }
 
@@ -49,5 +73,6 @@ module.exports = {
   isExpiredDate,
   canTransitionPickup,
   syncExpiredDonations,
+  expireFoodAndCancelOpenPickups,
   formatUserResponse
 };

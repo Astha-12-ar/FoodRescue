@@ -1,16 +1,24 @@
 import { useCallback, useEffect, useState } from "react";
 import { donationApi } from "../api/api";
 import AlertMessage from "../components/AlertMessage";
+import LocationPickerFields from "../components/LocationPickerFields";
 import StatusBadge from "../components/StatusBadge";
 import { useAuth } from "../context/useAuth";
 import { formatDateTime, toDateTimeLocalValue } from "../utils/dateFormat";
+import {
+  buildGeoJsonPoint,
+  extractLatLng,
+  formatCoordinates
+} from "../utils/locationHelpers";
 
 const INITIAL_FORM = {
   foodName: "",
   quantity: "",
   unit: "meals",
   address: "",
-  expiresAt: toDateTimeLocalValue()
+  expiresAt: "",
+  latitude: "",
+  longitude: ""
 };
 
 export default function DonorDashboard() {
@@ -21,7 +29,9 @@ export default function DonorDashboard() {
   const [success, setSuccess] = useState("");
   const [form, setForm] = useState(() => ({
     ...INITIAL_FORM,
-    address: user?.address || ""
+    address: user?.address || "",
+    expiresAt: toDateTimeLocalValue(),
+    ...extractLatLng(user?.location)
   }));
   const [editingId, setEditingId] = useState(null);
   const [submitting, setSubmitting] = useState(false);
@@ -62,11 +72,10 @@ export default function DonorDashboard() {
   function resetForm() {
     setEditingId(null);
     setForm({
-      foodName: "",
-      quantity: "",
-      unit: "meals",
+      ...INITIAL_FORM,
       address: user?.address || "",
-      expiresAt: toDateTimeLocalValue()
+      expiresAt: toDateTimeLocalValue(),
+      ...extractLatLng(user?.location)
     });
   }
 
@@ -79,7 +88,8 @@ export default function DonorDashboard() {
       quantity: String(donation.quantity),
       unit: donation.unit,
       address: donation.address,
-      expiresAt: toDateTimeLocalValue(donation.expiresAt)
+      expiresAt: toDateTimeLocalValue(donation.expiresAt),
+      ...extractLatLng(donation.location)
     });
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -101,6 +111,12 @@ export default function DonorDashboard() {
       return;
     }
 
+    const locationResult = buildGeoJsonPoint(form.latitude, form.longitude);
+    if (locationResult.error) {
+      setError(locationResult.error);
+      return;
+    }
+
     setSubmitting(true);
     try {
       const payload = {
@@ -108,7 +124,10 @@ export default function DonorDashboard() {
         quantity: qty,
         unit: form.unit.trim(),
         address: form.address.trim(),
-        expiresAt: expiresDate.toISOString()
+        expiresAt: expiresDate.toISOString(),
+        ...(editingId || locationResult.location
+          ? { location: locationResult.location }
+          : {})
       };
 
       if (editingId) {
@@ -254,6 +273,17 @@ export default function DonorDashboard() {
               />
             </div>
 
+            <LocationPickerFields
+              idPrefix="donor-food"
+              label="Pickup coordinates (optional, enables nearby NGO matching)"
+              latitude={form.latitude}
+              longitude={form.longitude}
+              disabled={submitting}
+              onChange={({ latitude, longitude }) =>
+                setForm((prev) => ({ ...prev, latitude, longitude }))
+              }
+            />
+
             <div className="button-group">
               <button
                 type="submit"
@@ -320,6 +350,12 @@ export default function DonorDashboard() {
                         <dt>Expires</dt>
                         <dd>{formatDateTime(donation.expiresAt)}</dd>
                       </div>
+                      {formatCoordinates(donation.location) && (
+                        <div>
+                          <dt>Coordinates</dt>
+                          <dd>{formatCoordinates(donation.location)}</dd>
+                        </div>
+                      )}
                     </dl>
                     {canModify && (
                       <div className="button-group">

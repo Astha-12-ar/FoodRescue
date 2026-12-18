@@ -6,6 +6,7 @@ const {
   isExpiredDate,
   canTransitionPickup,
   syncExpiredDonations,
+  expireFoodAndCancelOpenPickups,
   formatUserResponse
 } = require("../utils/statusHelpers");
 
@@ -93,8 +94,7 @@ exports.assignVolunteer = async (req, res) => {
   }
 
   if (isExpiredDate(food.expiresAt)) {
-    food.status = "Expired";
-    await food.save();
+    await expireFoodAndCancelOpenPickups(food);
     return res.status(400).json({
       message: "Cannot assign volunteer because the food has expired"
     });
